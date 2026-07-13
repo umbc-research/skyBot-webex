@@ -64,6 +64,7 @@ class SkyBotWebEx:
         self.observing_space_id = os.getenv("WEBEX_OBSERVING_SPACE_ID")
         self.observing_sessions_space_id = os.getenv("WEBEX_OBSERVING_SESSIONS_SPACE_ID")
         self.shift_trading_space_id = os.getenv("WEBEX_SHIFT_TRADING_SPACE_ID")
+        self.popscope_space_id = os.getenv("WEBEX_POPSCOPE_SPACE_ID")
         self.team_id = self.client.get_team_id_by_name("UMBC Observatory")
         if self.team_id:
             print(f"Found team: UMBC Observatory (ID: {self.team_id})")
@@ -447,21 +448,71 @@ class SkyBotWebEx:
                 # Calculate observing hours
                 hours_text = self._calculate_observing_hours(clear_hours, wc, 1)
                 self.session_manager.post_observing_hours(session['parent_id'], hours_text)
+                status = "GO"
             else:
                 self.session_manager.post_status_cancelled(
                     session['parent_id'],
                     "Cloud cover too high"
                 )
                 self.state.set_session_for_day(1, is_cancelled=True)
+                status = "Cancelled"
+
+            # Report evening check result back to Observing Sessions space
+            if self.observing_sessions_space_id:
+                date_str = session['date'].strftime('%Y-%m-%d')
+                self.client.send_message(
+                    self.observing_sessions_space_id,
+                    f"{date_str} evening check: {status}"
+                )
 
         self.state.write_sessions()
         print("Obs session check complete")
+
+    def daily_popscope(self):
+        """
+        Popscope check - runs at 12:04.
+        Posts go/no-go for upcoming popscope days (weekdays only, sunset to 21:00).
+        """
+        if not self.popscope_space_id:
+            return
+        print("Running popscope check...")
+        wc = WeatherCompiler()
+        today = datetime.date.today()
+        wd = today.weekday()
+        today_clear = wc.popScopeCheck(1)[0]
+
+        # Which day offsets to report on which weekdays (mirrors Discord dailyPopScope:
+        # only report days that land on a weekday, Mon=0 ... Sun=6)
+        post_today = wd < 5
+        post_tomorrow = wd < 4 or wd == 6
+        post_day_after = wd < 3 or wd > 4
+
+        for day, should_post in [(1, post_today), (2, post_tomorrow), (3, post_day_after)]:
+            if not should_post:
+                continue
+            clear = today_clear if day == 1 else wc.popScopeCheck(day)[0]
+            date_str = (today + datetime.timedelta(days=day - 1)).strftime('%Y-%m-%d')
+            verdict = "Looks good" if clear else "Looks bad"
+            self.client.send_message(self.popscope_space_id, f"{date_str}: {verdict}")
+
+        # If today looks good, post the full hourly forecast
+        if post_today and today_clear:
+            forecast = wc.popScopeForecast(1)
+            self.client.send_message(self.popscope_space_id, forecast, forecast)
+
+        print("Popscope check complete")
 
     def _check_session(self, day: int, wc: WeatherCompiler):
         """Check/update a session for a specific day."""
         session = self.state.get_session_for_day(day)
         thread_date = datetime.date.today() + datetime.timedelta(days=day - 1)
         clear_hours = wc.ccAverage(day)
+
+        # Same rule as Discord checkThread: bad weather cancels (not just "Looks bad")
+        # if it's the day of the session, or a weekend session checked on Fri/Sat/Sun.
+        should_cancel = day == 1 or (
+            thread_date.weekday() > 4 and datetime.date.today().weekday() > 3
+        )
 
         if session['parent_id'] is None:
             # No thread exists yet
@@ -472,6 +523,8 @@ class SkyBotWebEx:
             else:
                 # Weather is bad
                 self.state.set_session_for_day(day, is_clear=False)
+                if should_cancel:
+                    self.state.set_session_for_day(day, is_cancelled=True)
         else:
             # Thread already exists - post update
             if not session['is_cancelled']:
@@ -483,6 +536,11 @@ class SkyBotWebEx:
                     hours_text = self._calculate_observing_hours(clear_hours, wc, day)
                     self.session_manager.post_observing_hours(session['parent_id'], hours_text)
                     self.state.set_session_for_day(day, is_clear=True)
+                elif should_cancel:
+                    self.session_manager.post_status_cancelled(
+                        session['parent_id'], "Cloud cover too high"
+                    )
+                    self.state.set_session_for_day(day, is_clear=False, is_cancelled=True)
                 else:
                     self.session_manager.post_status_looks_bad(session['parent_id'])
                     self.state.set_session_for_day(day, is_clear=False)
@@ -673,6 +731,14 @@ def setup_scheduler(bot: SkyBotWebEx) -> BackgroundScheduler:
         CronTrigger(hour=15, minute=5),
         id='obs_sess_check',
         name='Evening Session Check'
+    )
+
+    # Popscope check at 12:04 UTC (no-op unless WEBEX_POPSCOPE_SPACE_ID is set)
+    scheduler.add_job(
+        bot.daily_popscope,
+        CronTrigger(hour=12, minute=4),
+        id='daily_popscope',
+        name='Daily Popscope Check'
     )
 
     return scheduler

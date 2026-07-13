@@ -70,7 +70,7 @@ _cmd_* method → WebExClient.send_message() → WebEx API
 
 ## 3. Scheduled Jobs
 
-Both jobs run via APScheduler `BackgroundScheduler` with `CronTrigger`. Times are **UTC**.
+All jobs run via APScheduler `BackgroundScheduler` with `CronTrigger`. Times are **UTC**.
 
 ### daily_check — 12:05 UTC every day
 
@@ -81,14 +81,21 @@ Both jobs run via APScheduler `BackgroundScheduler` with `CronTrigger`. Times ar
 
 **`_check_session(day, wc)` logic:**
 ```
+should_cancel = (day == 1) OR (session date is Sat/Sun AND today is Fri or later)
+
 If no session space exists for this day:
     If weather is clear AND not manually cancelled → create session space
-    Else → mark is_clear=False (no space created)
-If session space already exists:
-    If not cancelled → post weather update inside the space
+    Else → mark is_clear=False; if should_cancel → also mark is_cancelled=True
+If session space already exists (and not cancelled):
+    Post weather update inside the space
     If still clear → post Status: GO + observing hours
-    If now cloudy → post "Looks bad"
+    If now cloudy AND should_cancel → post Status: CANCELLED, mark is_cancelled=True
+    If now cloudy (days 2-3, weekday) → post "Looks bad"
 ```
+
+The `should_cancel` rule mirrors Discord's `checkThread`: bad weather on the day of
+the session cancels it outright, and weekend sessions are cancelled from Friday on
+(no further daily checks would happen before them).
 
 ### obs_sess_check — 15:05 UTC every day
 
@@ -99,10 +106,26 @@ If today's session is marked clear AND a space exists:
     Post weather update (ccForecast) inside the session space
     If still clear → post observing hours
     If now cloudy → post Status: CANCELLED inside space, mark is_cancelled=True
+    Post "YYYY-MM-DD evening check: GO/Cancelled" to the Observing Sessions space
 Write sessions.csv
 ```
 
 **Note:** The 15:05 check can cancel but cannot create — it only acts if a session space already exists.
+
+### daily_popscope — 12:04 UTC every day
+
+Posts popscope (sidewalk astronomy) go/no-go to `WEBEX_POPSCOPE_SPACE_ID`.
+**Silently skipped if that env var is not set.** Popscope events are weekday-only,
+so each day is reported only when it lands on a weekday (mirrors Discord's `dailyPopScope`):
+
+```
+Post today's go/no-go       if today is Mon-Fri
+Post tomorrow's go/no-go    if today is Mon-Thu or Sun
+Post day-after's go/no-go   if today is Mon-Wed, Sat, or Sun
+If today looks good (and is a weekday) → also post the full hourly forecast (popScopeForecast)
+```
+
+Go/no-go comes from `WeatherCompiler.popScopeCheck(day)[0]` (<50% cloud cover, sunset to 21:00).
 
 ---
 
@@ -142,7 +165,8 @@ Command: `cancel` — must be sent **from inside** the session space (not from t
 4. Writes `sessions.csv`.
 
 ### Cancellation (automatic — weather)
-If `obs_sess_check` finds cloud cover too high at 15:05, it calls `post_status_cancelled()` on the session space and sets `is_cancelled=True`.
+- `daily_check` at 12:05: if weather turns bad and `should_cancel` applies (day-of session, or weekend session from Friday on), posts Status: CANCELLED in the space and sets `is_cancelled=True`.
+- `obs_sess_check` at 15:05: if cloud cover is too high, calls `post_status_cancelled()` on the session space, sets `is_cancelled=True`, and reports "Cancelled" to the Observing Sessions space.
 
 ### Uncancellation
 Command: `uncancel` — must be sent from inside the session space.
@@ -265,6 +289,7 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | `WEBEX_OBSERVING_SPACE_ID` | Main space where operators send commands to the bot |
 | `WEBEX_OBSERVING_SESSIONS_SPACE_ID` | Space where daily check GO/Looks bad/Cancelled summaries are posted |
 | `WEBEX_SHIFT_TRADING_SPACE_ID` | Space where shift rosters are posted when a session space is created |
+| `WEBEX_POPSCOPE_SPACE_ID` | Space for daily popscope go/no-go posts (optional; popscope job is skipped if unset) |
 | `WEBHOOK_URL` | Public HTTPS base URL (e.g. ngrok URL); bot registers `{WEBHOOK_URL}/webhook` with WebEx |
 | `FLASK_PORT` | Port Flask listens on (default: 8080) |
 | `AUTHORIZED_SHIFTERS` | Comma-separated emails of mods/shift leads who can use restricted commands |
@@ -427,14 +452,14 @@ The following features exist in the Discord bot (`main.py`) but are not yet impl
 
 | Feature | Status |
 |---|---|
-| Popscope automated daily check (12:04) | Not implemented — command exists, scheduler job missing |
-| Day-of auto-cancellation in daily_check | Not implemented — WebEx only marks "Looks bad" for day 1 |
-| Weekend/Friday auto-cancellation | Not implemented — pending meeting decision |
+| Popscope automated daily check (12:04) | **Implemented** — `daily_popscope()` posts to the PopScope space (WEBEX_POPSCOPE_SPACE_ID) |
+| Day-of auto-cancellation in daily_check | **Implemented** — day 1 bad weather now cancels, not just "Looks bad" |
+| Weekend/Friday auto-cancellation | **Implemented** — matches Discord; remove if meeting decides weekend sessions happen |
 | Google Calendar integration | Not implemented — architecture TBD |
 | Per-shift partial cancellation (ES/MS/GS) | Blocked by calendar integration |
 | Weather cancel alert to ops/engineering space | Not implemented — no space configured |
 | "Operator needed" group ping | Not implemented — no role system in WebEx |
-| obs_sess_check status update to sessions space | Not implemented — only posts inside session space |
+| obs_sess_check status update to sessions space | **Implemented** — evening check result posts to Observing Sessions space |
 | Session re-linking command (`set thread` equiv.) | Not implemented — manual CSV edit required |
 | GO/NO-GO report log (report.txt) | Not implemented |
 | Email notifications to observatory@umbc.edu | Not implemented |

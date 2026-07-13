@@ -18,8 +18,9 @@ Configuration:
       (coordinator, Vincent, Eileen, Ian - store as PERMANENT_SPACE_MEMBERS in .env)
 
 Not Ported:
-  [ ] Weekend/Friday auto-cancellation in daily_check
-      (pending answer to open question about weekend sessions)
+  [x] Weekend/Friday auto-cancellation in daily_check
+      (implemented matching Discord behavior; remove if Friday meeting says
+      weekend sessions should stay)
   [ ] Google Calendar integration - cancel/uncancel shifts on calendar when session is cancelled
       Original Discord bot deleted scheduled events from a connected Discord server (which synced
       to a Google Calendar via a third-party integration). WebEx has no equivalent hook.
@@ -118,35 +119,26 @@ DISCORD → WEBEX FEATURE GAP AUDIT
 
 --- SCHEDULED JOBS (automation) ---
 
-  [ ] Popscope automated daily check (12:04)
-      Discord ran dailyPopScope at 12:04 every day posting to a dedicated popscope channel.
-      WebEx has the `popscope` command but NO scheduled job.
-      Discord logic to replicate:
-        - Mon-Fri: post today's go/no-go
-        - Mon-Thu + Sun: post tomorrow's go/no-go
-        - Mon-Wed + Sat-Sun: post day-after's go/no-go
-        - If today is clear AND it's a weekday: also post full hourly popscope forecast for today
-      Needs WEBEX_POPSCOPE_SPACE_ID env var + new scheduled job at 12:04.
+  [x] Popscope automated daily check (12:04)
+      Implemented as daily_popscope() in webex_main.py, mirroring Discord dailyPopScope
+      weekday gating. Skipped silently unless WEBEX_POPSCOPE_SPACE_ID is set in .env.
 
-  [ ] Day-of auto-cancellation in daily_check
-      Discord: if day == 1 and weather is bad, session is auto-CANCELLED (not just "Looks bad").
-      WebEx: _check_session() only marks is_clear=False and posts "Looks bad" for all days equally.
-      Should auto-cancel day 1 when weather is bad, same as days 2-3 only get "Looks bad".
+  [x] Day-of auto-cancellation in daily_check
+      _check_session() now auto-cancels day 1 (and weekend sessions from Friday on)
+      when weather is bad, posting "Cancelled" instead of "Looks bad".
 
-  [ ] Weekend/Friday auto-cancellation in daily_check
-      Discord: if the session date falls on Sat/Sun AND today is Fri or later, auto-cancel it.
-      WebEx: not implemented. (See also open question about whether weekend sessions happen.)
+  [x] Weekend/Friday auto-cancellation in daily_check
+      Same should_cancel rule as Discord: session date on Sat/Sun AND today is Fri+.
+      (Remove the weekday check if the Friday meeting decides weekend sessions happen.)
 
-  [ ] obs_sess_check status update back to Observing Sessions space
-      Discord: when the 15:05 check ran, it updated shift-calling with GO or CANCELLED.
-      WebEx: obs_sess_check only posts inside the session space; Observing Sessions space
-      gets no update from the evening check.
+  [x] obs_sess_check status update back to Observing Sessions space
+      obs_sess_check() now posts "YYYY-MM-DD evening check: GO/Cancelled" to the
+      Observing Sessions space after the 15:05 re-check.
 
 --- SPACES / CHANNELS ---
 
-  [ ] Popscope WebEx space
-      No equivalent space exists yet. Create it and add WEBEX_POPSCOPE_SPACE_ID to .env.
-      Discord had a dedicated #popscope channel for automated check results.
+  [x] Popscope WebEx space
+      "PopScope" space created and WEBEX_POPSCOPE_SPACE_ID set in .env.
 
   [ ] Engineering/ops notification space
       Discord's cancelSess() posted to #engineering-chat (in Roy's separate server) with a
