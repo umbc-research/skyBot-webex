@@ -33,6 +33,8 @@ webhook_server.py   — Flask app: receives incoming WebEx webhook POSTs, routes
 WeatherCompiler.py  — Fetches NOAA + ClearOutside data, computes cloud cover forecasts
 ScheduleReader.py   — Reads/writes the shift schedule from schedule.csv
 htmlParser.py       — Scrapes NOAA and ClearOutside HTML pages
+list_spaces.py      — Utility: prints all teams/spaces the bot is in (for finding space IDs)
+test_scheduled_jobs.py — Offline logic checks for the scheduled jobs (fake weather/client/dates)
 ```
 
 **Entry point:** `webex_main.py → main()` starts Flask (blocks main thread) and APScheduler (background thread). The webhook server and scheduler run concurrently.
@@ -77,7 +79,7 @@ All jobs run via APScheduler `BackgroundScheduler` with `CronTrigger`. Times are
 1. Calls `state.shift_sessions()` — slides the 4-slot state window left (yesterday falls off, slot 4 becomes empty).
 2. For each of days 1, 2, 3: calls `_check_session(day, wc)`.
 3. Writes updated state to `sessions.csv`.
-4. Posts a 3-line GO/Looks bad/Cancelled summary to `WEBEX_OBSERVING_SESSIONS_SPACE_ID`.
+4. Posts a 3-line GO/Looks bad/Cancelled summary to the Shift Calling space (`WEBEX_SHIFT_CALLING_SPACE_ID`).
 
 **`_check_session(day, wc)` logic:**
 ```
@@ -106,7 +108,7 @@ If today's session is marked clear AND a space exists:
     Post weather update (ccForecast) inside the session space
     If still clear → post observing hours
     If now cloudy → post Status: CANCELLED inside space, mark is_cancelled=True
-    Post "YYYY-MM-DD evening check: GO/Cancelled" to the Observing Sessions space
+    Post "YYYY-MM-DD evening check: GO/Cancelled" to the Shift Calling space
 Write sessions.csv
 ```
 
@@ -166,7 +168,7 @@ Command: `cancel` — must be sent **from inside** the session space (not from t
 
 ### Cancellation (automatic — weather)
 - `daily_check` at 12:05: if weather turns bad and `should_cancel` applies (day-of session, or weekend session from Friday on), posts Status: CANCELLED in the space and sets `is_cancelled=True`.
-- `obs_sess_check` at 15:05: if cloud cover is too high, calls `post_status_cancelled()` on the session space, sets `is_cancelled=True`, and reports "Cancelled" to the Observing Sessions space.
+- `obs_sess_check` at 15:05: if cloud cover is too high, calls `post_status_cancelled()` on the session space, sets `is_cancelled=True`, and reports "Cancelled" to the Shift Calling space.
 
 ### Uncancellation
 Command: `uncancel` — must be sent from inside the session space.
@@ -287,7 +289,7 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 |---|---|
 | `WEBEX_BOT_TOKEN` | Bot access token from developer.webex.com |
 | `WEBEX_OBSERVING_SPACE_ID` | Main space where operators send commands to the bot |
-| `WEBEX_OBSERVING_SESSIONS_SPACE_ID` | Space where daily check GO/Looks bad/Cancelled summaries are posted |
+| `WEBEX_SHIFT_CALLING_SPACE_ID` | "Shift Calling" space: daily check summaries and evening check status posts |
 | `WEBEX_SHIFT_TRADING_SPACE_ID` | Space where shift rosters are posted when a session space is created |
 | `WEBEX_POPSCOPE_SPACE_ID` | Space for daily popscope go/no-go posts (optional; popscope job is skipped if unset) |
 | `WEBHOOK_URL` | Public HTTPS base URL (e.g. ngrok URL); bot registers `{WEBHOOK_URL}/webhook` with WebEx |
@@ -459,7 +461,7 @@ The following features exist in the Discord bot (`main.py`) but are not yet impl
 | Per-shift partial cancellation (ES/MS/GS) | Blocked by calendar integration |
 | Weather cancel alert to ops/engineering space | Not implemented — no space configured |
 | "Operator needed" group ping | Not implemented — no role system in WebEx |
-| obs_sess_check status update to sessions space | **Implemented** — evening check result posts to Observing Sessions space |
+| obs_sess_check status update to sessions space | **Implemented** — evening check result posts to Shift Calling space |
 | Session re-linking command (`set thread` equiv.) | Not implemented — manual CSV edit required |
 | GO/NO-GO report log (report.txt) | Not implemented |
 | Email notifications to observatory@umbc.edu | Not implemented |

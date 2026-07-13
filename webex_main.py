@@ -62,7 +62,7 @@ class SkyBotWebEx:
         self.include_midnight_shifts = False
         self.authorized_shifters = self._load_authorized_shifters()
         self.observing_space_id = os.getenv("WEBEX_OBSERVING_SPACE_ID")
-        self.observing_sessions_space_id = os.getenv("WEBEX_OBSERVING_SESSIONS_SPACE_ID")
+        self.shift_calling_space_id = os.getenv("WEBEX_SHIFT_CALLING_SPACE_ID")
         self.shift_trading_space_id = os.getenv("WEBEX_SHIFT_TRADING_SPACE_ID")
         self.popscope_space_id = os.getenv("WEBEX_POPSCOPE_SPACE_ID")
         self.team_id = self.client.get_team_id_by_name("UMBC Observatory")
@@ -412,8 +412,8 @@ class SkyBotWebEx:
 
         self.state.write_sessions()
 
-        # Post per-day status to Observing Sessions space
-        if self.observing_sessions_space_id:
+        # Post per-day status to Shift Calling space
+        if self.shift_calling_space_id:
             for day in [1, 2, 3]:
                 session = self.state.get_session_for_day(day)
                 date_str = session['date'].strftime('%Y-%m-%d')
@@ -423,8 +423,8 @@ class SkyBotWebEx:
                     status = "Go!"
                 else:
                     status = "Looks bad"
-                self.client.send_message(self.observing_sessions_space_id, f"{date_str}: {status}")
-            self.client.send_message(self.observing_sessions_space_id, "Daily checks complete")
+                self.client.send_message(self.shift_calling_space_id, f"{date_str}: {status}")
+            self.client.send_message(self.shift_calling_space_id, "Daily checks complete")
 
         print("Daily check complete")
 
@@ -457,11 +457,11 @@ class SkyBotWebEx:
                 self.state.set_session_for_day(1, is_cancelled=True)
                 status = "Cancelled"
 
-            # Report evening check result back to Observing Sessions space
-            if self.observing_sessions_space_id:
+            # Report evening check result back to Shift Calling space
+            if self.shift_calling_space_id:
                 date_str = session['date'].strftime('%Y-%m-%d')
                 self.client.send_message(
-                    self.observing_sessions_space_id,
+                    self.shift_calling_space_id,
                     f"{date_str} evening check: {status}"
                 )
 

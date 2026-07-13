@@ -8,7 +8,8 @@ Configuration:
   [x] Add UMBC emails to AUTHORIZED_SHIFTERS in .env
   [x] Set SCHEDULE_COORDINATOR_EMAIL in .env
   [x] Migrate operators.csv/schedule.csv to UMBC emails (WebEx-specific copies in data/)
-  [x] Set up "Observing Sessions" space - daily check announcements post here
+  [x] Set up "Shift Calling" space - daily check announcements post here
+      (env var: WEBEX_SHIFT_CALLING_SPACE_ID; was previously misnamed "Observing Sessions")
   [x] Set up "Shift Trading" space - shift roster posted here on session creation
   [ ] Invite actual operators to WebEx, then populate data/operators.csv and data/schedule.csv
       with their real UMBC emails (currently only bfradki1 and proutyr1 for testing)
@@ -33,7 +34,7 @@ Untested Flows:
   [x] Daily check end-to-end: session space creation, operator @mentions, weather post
   [x] Session spaces created within UMBC Observatory team - CONFIRMED WORKING
   [x] cancel command - CONFIRMED WORKING
-  [x] Daily check results posted to "Observing Sessions" space
+  [x] Daily check results posted to "Shift Calling" space
   [x] Shift roster posted to "Shift Trading" space on session creation
   [x] trade command - implemented (shifter-only, space membership changes, schedule reprint)
   [ ] Observing hours calculation - verify output is correct
@@ -131,9 +132,9 @@ DISCORD → WEBEX FEATURE GAP AUDIT
       Same should_cancel rule as Discord: session date on Sat/Sun AND today is Fri+.
       (Remove the weekday check if the Friday meeting decides weekend sessions happen.)
 
-  [x] obs_sess_check status update back to Observing Sessions space
+  [x] obs_sess_check status update back to Shift Calling space
       obs_sess_check() now posts "YYYY-MM-DD evening check: GO/Cancelled" to the
-      Observing Sessions space after the 15:05 re-check.
+      Shift Calling space after the 15:05 re-check.
 
 --- SPACES / CHANNELS ---
 
@@ -143,7 +144,7 @@ DISCORD → WEBEX FEATURE GAP AUDIT
   [ ] Engineering/ops notification space
       Discord's cancelSess() posted to #engineering-chat (in Roy's separate server) with a
       role mention any time a session was auto-cancelled by weather.
-      WebEx needs an equivalent: either a dedicated engineering space or reuse Observing Sessions.
+      WebEx needs an equivalent: either a dedicated engineering space or reuse Shift Calling.
       Add WEBEX_ENGINEERING_SPACE_ID (or decide to reuse an existing space).
 
   [ ] Clarify what other Discord channels existed beyond what's in the code

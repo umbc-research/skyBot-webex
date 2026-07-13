@@ -1,0 +1,123 @@
+SkyBot WebEx - File Overview
+=============================
+
+ENTRY POINT
+-----------
+webex_main.py
+  Main bot logic. Contains the SkyBotWebEx class with all command handlers (_cmd_*)
+  and scheduled jobs. Starts the Flask webhook server and APScheduler on launch.
+  Imports shared modules from the same directory (WeatherCompiler, ScheduleReader).
+
+
+WEBHOOK SERVER
+--------------
+webhook_server.py
+  Flask app that receives incoming HTTP POST requests from WebEx.
+  When a message is sent in a space where the bot is @mentioned, WebEx calls
+  the /webhook endpoint here. The request is forwarded to webex_main.py for handling.
+  Required because WebEx bots use webhooks (not persistent WebSocket connections).
+
+
+API WRAPPER
+-----------
+webex_client.py
+  Wrapper around the webexteamssdk library. Handles all WebEx API calls:
+  sending messages, creating/managing spaces, adding/removing members,
+  registering webhooks, and checking permissions.
+  Automatically fetches the bot's own ID and email from the token on startup.
+
+
+SESSION MANAGEMENT
+------------------
+session_manager.py
+  Two classes:
+
+  SessionManager
+    Handles posting messages to session spaces (weather updates, status messages,
+    operator assignments). Each session is a dedicated WebEx space, not a thread.
+
+  SessionStateManager
+    Tracks the state of the next 4 days in memory and in data/sessions.csv.
+    Knows which space ID maps to which date, whether weather is clear, and
+    whether a session is cancelled. Read once on startup, written to disk
+    after every state change.
+
+
+SHARED MODULES (copied from parent Discord bot)
+-----------------------------------------------
+WeatherCompiler.py
+  Fetches and parses weather forecast data from NOAA/Clear Outside.
+  Key methods: ccAverage() (cloud cover average), ccForecast() (formatted forecast),
+  popScopeForecast() (public outreach event forecast), sunsetTime().
+
+ScheduleReader.py
+  Reads data/schedule.csv and data/operators.csv to get operator assignments
+  for a given day of the week. Must os.chdir() to the data/ directory before use.
+
+htmlParser.py
+  HTML parsing utilities used by WeatherCompiler to scrape forecast pages.
+
+
+DATA FILES
+----------
+data/schedule.csv
+  Operator assignments by day of week (MON-SUN), 6 shifts per day:
+  ES1, ES2, MS1, MS2, GS1, GS2. Format: username,email@umbc.edu
+  Read by ScheduleReader on each daily check and session creation.
+
+data/operators.csv
+  List of all known operators. Format: username,email@umbc.edu
+  Used for @mention lookups.
+
+data/sessions.csv
+  Bot's persistent memory of active sessions. One row per day (4 days total):
+  space_id,date,is_clear,is_cancelled
+  Read on startup, written after any session state change.
+
+data/config.csv
+  Runtime toggles. Currently stores:
+  midnight_shifts_enabled,1  (1=on, 0=off)
+  Controls whether MS (midnight shift) pings are sent.
+
+
+CONFIGURATION
+-------------
+.env
+  All secrets and environment-specific settings. Never committed to git.
+  Key variables:
+    WEBEX_BOT_TOKEN              - Bot authentication token
+    WEBEX_SHIFT_CALLING_SPACE_ID - "Shift Calling" space for daily check announcements
+    WEBEX_SHIFT_TRADING_SPACE_ID - Space for shift rosters and trading
+    WEBEX_POPSCOPE_SPACE_ID      - "PopScope" space for daily popscope go/no-go
+    WEBHOOK_URL                  - Public HTTPS URL WebEx sends events to
+    AUTHORIZED_SHIFTERS          - Emails allowed to use privileged commands
+    SCHEDULE_COORDINATOR_EMAIL   - Pinged on session uncancel
+
+.env.example
+  Template showing all required .env variables. Copy to .env and fill in.
+
+
+UTILITIES
+---------
+list_spaces.py
+  One-off utility script. Lists all WebEx spaces and teams the bot is a member of,
+  with their IDs. Useful for finding space IDs to put in .env.
+
+
+SCHEDULER
+---------
+Three automated jobs run via APScheduler (set up in webex_main.py):
+
+  12:04 UTC daily - daily_popscope()
+    Posts popscope go/no-go for upcoming weekdays to the PopScope space.
+    Skipped if WEBEX_POPSCOPE_SPACE_ID is not set.
+
+  12:05 UTC daily - daily_check()
+    Shifts session state, checks weather for next 3 days, creates session spaces
+    for clear nights, posts status summary to the Shift Calling space.
+    Auto-cancels day-of sessions (and weekend sessions from Friday on) on bad weather.
+
+  15:05 UTC daily - obs_sess_check()
+    Re-checks weather for tonight. Posts updated forecast to session space.
+    Can cancel a session if weather has worsened; cannot create new sessions.
+    Posts GO/Cancelled result to the Shift Calling space.
