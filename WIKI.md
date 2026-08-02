@@ -109,6 +109,7 @@ If today's session is marked clear AND a space exists:
     If still clear → post observing hours
     If now cloudy → post Status: CANCELLED inside space, mark is_cancelled=True
     Post "YYYY-MM-DD evening check: GO/Cancelled" to the Shift Calling space
+    Append "YYYYMMDD GO" or "YYYYMMDD NO-GO" to report.txt (mirrors Discord's log)
 Write sessions.csv
 ```
 
@@ -237,7 +238,7 @@ Require the sender's email to be in `AUTHORIZED_SHIFTERS`. If not authorized, bo
 | `enable ms` | Enables midnight shift pinging in new session spaces; persists to config.csv |
 | `disable ms` | Disables midnight shift pinging; persists to config.csv |
 | `schedule DAY SHIFT USERNAME` | Updates the schedule CSV (e.g. `schedule mon ES1 broslin1`) |
-| `testcheck` | Manually triggers `daily_check` for testing (remove before production) |
+| `link session YYYY-MM-DD SPACE_ID` | Re-links the bot to an existing session space (recovery if sessions.csv is out of sync) |
 
 ### `trade` command detail
 
@@ -296,6 +297,7 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | `FLASK_PORT` | Port Flask listens on (default: 8080) |
 | `AUTHORIZED_SHIFTERS` | Comma-separated emails of mods/shift leads who can use restricted commands |
 | `SCHEDULE_COORDINATOR_EMAIL` | Email of schedule coordinator (default: coordinator@umbc.edu) |
+| `PERMANENT_SPACE_MEMBERS` | Comma-separated emails always added as members to every new session space |
 | `DST_ACTIVE` | `True`/`False` — adjusts sunrise/sunset calculations for DST (default: True) |
 
 **Runtime config file:** `data/config.csv`
@@ -380,10 +382,9 @@ Scrapes NOAA digital forecast pages and ClearOutside. Called internally by `Weat
 **Symptom:** Bot starts up but `sessions.csv` has wrong or stale space IDs, or an empty file.
 
 **Fix options:**
-1. Manually edit `sessions.csv`. Format: `space_id,YYYY-MM-DD,is_clear(1/0),is_cancelled(1/0)`. Find the correct space ID from the WebEx app (open the session space → get the space ID from the URL or via `list_spaces.py`).
-2. Use `create session YYYY-MM-DD` to create a fresh session space for the affected date (loses the old space but creates a new correct one).
-
-**Note:** There is currently no `link session` command to re-link to an existing space without editing the CSV manually. This is a known gap — see TODO.
+1. Use `link session YYYY-MM-DD SPACE_ID` to re-link the bot to an existing space (find the space ID from the WebEx app URL or via `list_spaces.py`).
+2. Manually edit `sessions.csv`. Format: `space_id,YYYY-MM-DD,is_clear(1/0),is_cancelled(1/0)`.
+3. Use `create session YYYY-MM-DD` to create a fresh session space for the affected date (loses the old space but creates a new correct one).
 
 ### Wrong space IDs in .env
 
@@ -408,7 +409,7 @@ Check in order:
 ### Session space was created manually (outside the bot)
 
 The bot has no knowledge of manually created spaces. Either:
-1. Edit `sessions.csv` directly with the space ID.
+1. Use `link session YYYY-MM-DD SPACE_ID` to link the bot to the manually-created space.
 2. Use `create session YYYY-MM-DD` inside the observing space to have the bot create its own space (the old manually-created one will be orphaned).
 
 ### Midnight shift setting lost after restart
@@ -462,7 +463,7 @@ The following features exist in the Discord bot (`main.py`) but are not yet impl
 | Weather cancel alert to ops/engineering space | Not implemented — no space configured |
 | "Operator needed" group ping | Not implemented — no role system in WebEx |
 | obs_sess_check status update to sessions space | **Implemented** — evening check result posts to Shift Calling space |
-| Session re-linking command (`set thread` equiv.) | Not implemented — manual CSV edit required |
-| GO/NO-GO report log (report.txt) | Not implemented |
+| Session re-linking command (`set thread` equiv.) | **Implemented** — `link session YYYY-MM-DD SPACE_ID` |
+| GO/NO-GO report log (report.txt) | **Implemented** — `obs_sess_check()` appends to `report.txt` |
 | Email notifications to observatory@umbc.edu | Not implemented |
-| Permanent space members on session creation | Not implemented — pending member list |
+| Permanent space members on session creation | **Implemented** — `PERMANENT_SPACE_MEMBERS` env var |

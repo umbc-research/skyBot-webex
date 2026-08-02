@@ -13,3 +13,4 @@ data/sessions.csv
 
 # Logs
 *.log
+report.txt

@@ -15,8 +15,8 @@ Configuration:
       with their real UMBC emails (currently only bfradki1 and proutyr1 for testing)
   [ ] Update AUTHORIZED_SHIFTERS in .env to include all shift leads/coordinators
       (currently only bfradki1@umbc.edu)
-  [ ] Add permanent key members always added to every OS space
-      (coordinator, Vincent, Eileen, Ian - store as PERMANENT_SPACE_MEMBERS in .env)
+  [x] Add permanent key members always added to every OS space
+      (PERMANENT_SPACE_MEMBERS env var, merged into member list in _create_session_thread)
 
 Not Ported:
   [x] Weekend/Friday auto-cancellation in daily_check
@@ -41,9 +41,11 @@ Untested Flows:
   [ ] 15:05 re-check: posting weather update inside an existing session space
   [ ] uncancel command - pending Friday meeting to clarify desired behavior
   [ ] schedule command - read/change schedule via WebEx
+      (blocked on operators.csv being populated with real UMBC emails; in-memory
+      stale-cache bug fixed - changeSchedule() now updates self.schedule directly)
 
 Cleanup:
-  [ ] Remove temporary "testcheck" command from webex_main.py before production
+  [x] Remove temporary "testcheck" command from webex_main.py before production
 
 
 SHOULD HAVE (Important but not blocking)
@@ -189,13 +191,9 @@ DISCORD → WEBEX FEATURE GAP AUDIT
 
 --- COMMANDS / BEHAVIOR ---
 
-  [ ] Session re-linking command (equivalent to Discord's `set thread`)
-      Discord: `skybot set thread0/1/2/3` let mods manually link the bot to an existing
-      thread after a bot restart or manually-created thread.
-      WebEx: `create session YYYY-MM-DD` only CREATES new spaces; there is no way to link
-      the bot to an existing session space if sessions.csv gets out of sync after a restart.
-      Add: `link session YYYY-MM-DD SPACE_ID` or similar recovery command.
+  [x] Session re-linking command (equivalent to Discord's `set thread`)
+      Implemented as `link session YYYY-MM-DD SPACE_ID` (shifter-only), sets parent_id
+      for the matching day in sessions.csv without touching is_clear/is_cancelled.
 
-  [ ] GO/NO-GO log file
-      Discord: obsSessCheck() appended GO or NO-GO with date to report.txt for record keeping.
-      WebEx: no equivalent logging. Decide if this is still wanted, and if so where to write it.
+  [x] GO/NO-GO log file
+      obs_sess_check() now appends "YYYYMMDD GO/NO-GO" to report.txt, same format as Discord.

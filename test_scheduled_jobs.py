@@ -35,6 +35,9 @@ class FakeClient:
     def send_message(self, room_id, text, markdown=None, files=None, parent_id=None):
         self.sent.append((room_id, text))
 
+    def mention_person(self, email):
+        return f"<@{email}>"
+
 
 class FakeSessionManager:
     def __init__(self):
@@ -42,7 +45,7 @@ class FakeSessionManager:
 
     def __getattr__(self, name):
         def record(*args, **kwargs):
-            self.calls.append((name,) + args)
+            self.calls.append((name, args, kwargs))
         return record
 
     def methods(self):
@@ -85,10 +88,12 @@ def make_bot(today, clear):
     bot.client = FakeClient()
     bot.session_manager = FakeSessionManager()
     bot.state = SessionStateManager(filepath=os.path.join(TMPDIR, "sessions.csv"))
+    bot.report_path = os.path.join(TMPDIR, "report.txt")
     bot.popscope_space_id = "POP"
     bot.shift_calling_space_id = "OBS_SESS"
     bot.shift_trading_space_id = None
     bot._create_session_thread = lambda day, wc: "NEWSPACE"
+    bot.permanent_space_members = []
     return bot
 
 
@@ -156,6 +161,9 @@ def test_obs_sess_check_status_post():
     texts = [t for room, t in bot.client.sent if room == "OBS_SESS"]
     assert any("evening check: GO" in t for t in texts), texts
     assert "post_observing_hours" in bot.session_manager.methods()
+    with open(bot.report_path) as f:
+        logged = f.read().strip()
+    assert logged.endswith("GO") and "NO-GO" not in logged
 
     # Cloudy evening -> Cancelled posted, session cancelled
     bot = make_bot(WED, clear=False)
@@ -164,6 +172,8 @@ def test_obs_sess_check_status_post():
     texts = [t for room, t in bot.client.sent if room == "OBS_SESS"]
     assert any("evening check: Cancelled" in t for t in texts), texts
     assert bot.state.get_session_for_day(1)["is_cancelled"]
+    with open(bot.report_path) as f:
+        assert f.read().strip().endswith("NO-GO")
 
 
 def test_popscope_weekday_gating():
@@ -200,9 +210,81 @@ def test_popscope_weekday_gating():
     assert bot.client.sent == []
 
 
+def test_permanent_space_members_added():
+    # ES1 assigned to op1@umbc.edu, rest unassigned ('1' = needed); permanent members
+    # should be appended to the membership list without duplicating an existing operator.
+    bot = make_bot(WED, clear=True)
+    del bot._create_session_thread  # use the real implementation, not the stub
+    bot.include_midnight_shifts = False
+    bot.shift_trading_space_id = None
+    bot.team_id = None
+    bot.sr = types.SimpleNamespace(
+        getSchedule=lambda weekday: [
+            ("ES1", "op1@umbc.edu"), ("ES2", "1"), ("MS1", "1"),
+            ("MS2", "1"), ("GS1", "1"), ("GS2", "1"),
+        ]
+    )
+    bot.permanent_space_members = ["op1@umbc.edu", "coordinator@umbc.edu"]
+
+    bot._create_session_thread(1, _current_wc)
+
+    create_call = next(c for c in bot.session_manager.calls if c[0] == "create_session_space")
+    member_emails = create_call[2]["operator_emails"]
+    assert member_emails == ["op1@umbc.edu", "coordinator@umbc.edu"], member_emails
+
+
+def test_schedule_change_updates_memory():
+    # changeSchedule() must update self.schedule in-memory, not just the CSV on
+    # disk, or a running bot keeps using the old assignment until restarted.
+    from ScheduleReader import ScheduleReader  # the parent-repo copy webex_main.py actually loads
+
+    sched_dir = os.path.join(TMPDIR, "sched_test")
+    os.makedirs(sched_dir, exist_ok=True)
+    with open(os.path.join(sched_dir, "operators.csv"), "w") as f:
+        f.write("newop,newop@umbc.edu\n")
+    with open(os.path.join(sched_dir, "schedule.csv"), "w") as f:
+        for day in ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]:
+            f.write(day + "\n")
+            for _ in range(6):
+                f.write("username,email@umbc.edu\n")
+
+    orig_dir = os.getcwd()
+    os.chdir(sched_dir)
+    try:
+        sr = ScheduleReader()
+        sr.readScheduleFile()
+        before = sr.getSchedule(0)[0][0]  # Monday ES1
+        result = sr.changeSchedule("skybot schedule mon ES1 newop")
+        after = sr.getSchedule(0)[0][0]
+    finally:
+        os.chdir(orig_dir)
+
+    assert "successfully" in result.lower(), result
+    assert before == "username" and after == "newop", (before, after)
+
+
+def test_link_session_command():
+    # Valid: links day 2 to a space without touching is_clear/is_cancelled
+    bot = make_bot(WED, clear=True)
+    bot._cmd_link_session("ROOM", "link session 2026-07-09 SPACE99", parent_id=None)
+    s = bot.state.get_session_for_day(2)
+    assert s["parent_id"] == "SPACE99", s
+    assert not s["is_clear"] and not s["is_cancelled"], "linking should not alter clear/cancelled state"
+    assert any("Linked" in t for room, t in bot.client.sent)
+
+    # Out of tracked window (day 5) -> rejected, no state change
+    bot = make_bot(WED, clear=True)
+    bot._cmd_link_session("ROOM", "link session 2026-07-12 SPACE99", parent_id=None)
+    assert bot.state.get_session_for_day(3)["parent_id"] is None
+    assert any("tracked window" in t for room, t in bot.client.sent)
+
+
 if __name__ == "__main__":
     test_check_session_cancel_rules()
     test_daily_check_summary()
     test_obs_sess_check_status_post()
     test_popscope_weekday_gating()
+    test_permanent_space_members_added()
+    test_schedule_change_updates_memory()
+    test_link_session_command()
     print("All scheduled-job logic checks passed")

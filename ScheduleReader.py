@@ -83,6 +83,7 @@ class ScheduleReader:
                 newFile.write(oldSched[line])
             line += 1
         newFile.close()
+        self.schedule[day][shift - 1] = [words[4], opId]
         return ("Shift successfully set")
         
         

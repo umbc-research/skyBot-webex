@@ -51,6 +51,9 @@ class SkyBotWebEx:
         )
         self.state.read_sessions()
 
+        # GO/NO-GO log path (mirrors Discord's report.txt)
+        self.report_path = os.path.join(WEBEX_DIR, "report.txt")
+
         # Schedule reader - use WebEx-specific schedule.csv in data/
         original_dir = os.getcwd()
         os.chdir(os.path.join(WEBEX_DIR, 'data'))
@@ -61,6 +64,7 @@ class SkyBotWebEx:
         # Configuration
         self.include_midnight_shifts = False
         self.authorized_shifters = self._load_authorized_shifters()
+        self.permanent_space_members = self._load_permanent_space_members()
         self.observing_space_id = os.getenv("WEBEX_OBSERVING_SPACE_ID")
         self.shift_calling_space_id = os.getenv("WEBEX_SHIFT_CALLING_SPACE_ID")
         self.shift_trading_space_id = os.getenv("WEBEX_SHIFT_TRADING_SPACE_ID")
@@ -84,6 +88,11 @@ class SkyBotWebEx:
         """Load list of authorized shifter emails."""
         shifters_str = os.getenv("AUTHORIZED_SHIFTERS", "")
         return [e.strip() for e in shifters_str.split(",") if e.strip()]
+
+    def _load_permanent_space_members(self) -> list:
+        """Load list of emails always added to new session spaces."""
+        members_str = os.getenv("PERMANENT_SPACE_MEMBERS", "")
+        return [e.strip() for e in members_str.split(",") if e.strip()]
 
     def _read_config(self):
         """Read configuration from config.csv"""
@@ -147,9 +156,6 @@ class SkyBotWebEx:
             self._cmd_popscope(room_id, parent_id)
         elif cmd == 'sessions':
             self._cmd_sessions(room_id, parent_id)
-        elif cmd == 'testcheck':
-            if self._check_shifter(person_email, room_id, parent_id):
-                self.daily_check()
 
         elif cmd.startswith('trade'):
             self._cmd_trade_shift(room_id, cmd, person_email, parent_id)
@@ -173,6 +179,9 @@ class SkyBotWebEx:
         elif cmd.startswith('schedule'):
             if self._check_shifter(person_email, room_id, parent_id):
                 self._cmd_schedule(room_id, cmd, parent_id)
+        elif cmd.startswith('link session'):
+            if self._check_shifter(person_email, room_id, parent_id):
+                self._cmd_link_session(room_id, cmd, parent_id)
 
     def _check_shifter(self, email: str, room_id: str, parent_id: str = None) -> bool:
         """Check if user is authorized and send error if not."""
@@ -221,6 +230,7 @@ class SkyBotWebEx:
             "- **enable ms** - Enable midnight shift pinging (winter months)\n"
             "- **disable ms** - Disable midnight shift pinging (summer months)\n"
             "- **schedule [day] [shift] [operator]** - Update the schedule\n"
+            "- **link session YYYY-MM-DD SPACE_ID** - Manually re-link the bot to an existing session space (recovery use)\n"
         )
         self.client.send_message(room_id, help_md, markdown=help_md, parent_id=parent_id)
 
@@ -393,6 +403,43 @@ class SkyBotWebEx:
         os.chdir(original_dir)
         self.client.send_message(room_id, result, parent_id=parent_id)
 
+    def _cmd_link_session(self, room_id: str, cmd: str, parent_id: str = None):
+        """Handle link session YYYY-MM-DD SPACE_ID command - recovery for out-of-sync sessions.csv."""
+        parts = cmd.split()
+        if len(parts) != 4:
+            self.client.send_message(
+                room_id,
+                "Usage: link session YYYY-MM-DD SPACE_ID",
+                parent_id=parent_id
+            )
+            return
+
+        try:
+            target_date = datetime.date.fromisoformat(parts[2])
+        except ValueError:
+            self.client.send_message(
+                room_id,
+                "Invalid date format. Use YYYY-MM-DD (e.g. link session 2026-04-30 SPACE_ID)",
+                parent_id=parent_id
+            )
+            return
+
+        today = datetime.date.today()
+        day = (target_date - today).days + 1
+
+        if day < 1 or day > 4:
+            self.client.send_message(
+                room_id,
+                f"Date must be within the tracked window ({today} to {today + datetime.timedelta(days=3)}).",
+                parent_id=parent_id
+            )
+            return
+
+        space_id = parts[3]
+        self.state.set_session_for_day(day, parent_id=space_id)
+        self.state.write_sessions()
+        self.client.send_message(room_id, f"Linked {target_date} to space {space_id}.", parent_id=parent_id)
+
     # === Scheduled Tasks ===
 
     def daily_check(self):
@@ -464,6 +511,11 @@ class SkyBotWebEx:
                     self.shift_calling_space_id,
                     f"{date_str} evening check: {status}"
                 )
+
+            # Log GO/NO-GO for record keeping (mirrors Discord's report.txt)
+            with open(self.report_path, "a") as f:
+                log_status = "GO" if status == "GO" else "NO-GO"
+                f.write(datetime.date.today().strftime('%Y%m%d') + f" {log_status}\n")
 
         self.state.write_sessions()
         print("Obs session check complete")
@@ -550,11 +602,14 @@ class SkyBotWebEx:
         obs_date = datetime.date.today() + datetime.timedelta(days=day - 1)
         schedule = self.sr.getSchedule(obs_date.weekday())
         operator_message, operator_emails = self._build_operator_message(schedule)
+        member_emails = operator_emails + [
+            e for e in self.permanent_space_members if e not in operator_emails
+        ]
 
         space_id = self.session_manager.create_session_space(
             date=obs_date,
             operator_message=operator_message,
-            operator_emails=operator_emails,
+            operator_emails=member_emails,
             team_id=self.team_id
         )
 
