@@ -29,11 +29,15 @@ webex_main.py       — SkyBotWebEx class: all command logic, scheduled tasks, s
 webex_client.py     — Thin wrapper around webexteamssdk (send messages, manage spaces/members)
 session_manager.py  — SessionManager: posts to session spaces
                     — SessionStateManager: reads/writes sessions.csv (tracks active sessions)
+events_manager.py   — EventsManager: posts event cards to the Events space + mirrors to Google Calendar
+                      (observatory events: open house, tours, timesheets — NOT observing sessions)
+gcal_client.py      — Google Calendar API wrapper (service account); no-ops if unconfigured
 webhook_server.py   — Flask app: receives incoming WebEx webhook POSTs, routes to bot
 WeatherCompiler.py  — Fetches NOAA + ClearOutside data, computes cloud cover forecasts
 ScheduleReader.py   — Reads/writes the shift schedule from schedule.csv
 htmlParser.py       — Scrapes NOAA and ClearOutside HTML pages
 list_spaces.py      — Utility: prints all teams/spaces the bot is in (for finding space IDs)
+create_events_space.py — Utility: creates the "Events" space in the UMBC Observatory team (idempotent)
 test_scheduled_jobs.py — Offline logic checks for the scheduled jobs (fake weather/client/dates)
 ```
 
@@ -115,9 +119,13 @@ Write sessions.csv
 
 **Note:** The 15:05 check can cancel but cannot create — it only acts if a session space already exists.
 
-### daily_popscope — 12:04 UTC every day
+### daily_popscope — DISABLED (job commented out in setup_scheduler)
 
-Posts popscope (sidewalk astronomy) go/no-go to `WEBEX_POPSCOPE_SPACE_ID`.
+**Not scheduled** — mirrors Discord, where `dailyPopScope` was never scheduled either.
+The `daily_popscope()` method is kept intact; to enable, uncomment its `add_job` block
+in `setup_scheduler()` (it also requires `WEBEX_POPSCOPE_SPACE_ID`). Behavior if enabled:
+
+Posts popscope (sidewalk astronomy) go/no-go to `WEBEX_POPSCOPE_SPACE_ID` at 12:04 UTC.
 **Silently skipped if that env var is not set.** Popscope events are weekday-only,
 so each day is reported only when it lands on a weekday (mirrors Discord's `dailyPopScope`):
 
@@ -129,6 +137,27 @@ If today looks good (and is a weekday) → also post the full hourly forecast (p
 ```
 
 Go/no-go comes from `WeatherCompiler.popScopeCheck(day)[0]` (<50% cloud cover, sunset to 21:00).
+
+### timesheets_reminder — Mondays 08:00 (self-gated to biweekly)
+
+Posts a **TIMESHEETS DUE** event to the Events space (and Google Calendar if enabled)
+every other Monday. The cron fires every Monday; the method gates itself to biweekly:
+
+```
+today.weekday() != 0                          → skip (not Monday)
+((today - TIMESHEETS_ANCHOR).days // 7) % 2    → 0 = due week, 1 = off week
+```
+
+`TIMESHEETS_ANCHOR = 2026-08-24` (a known due Monday, from the original Discord event).
+To shift the cadence, change the anchor to any due Monday.
+
+**Two mechanisms, split by medium:**
+- **Google Calendar:** one native recurring event (RRULE `FREQ=WEEKLY;INTERVAL=2;BYDAY=MO`)
+  created once at startup by `ensure_timesheets_series()`. It uses a fixed event id
+  (`timesheetsdue`) so re-creating on every restart is idempotent (a 409 = already exists).
+  No-op if calendar is disabled.
+- **Events space:** `timesheets_reminder` posts the card per occurrence with `calendar=False`
+  (WebEx messages can't recur natively), so it doesn't duplicate the calendar series.
 
 ---
 
@@ -145,6 +174,8 @@ Go/no-go comes from `WeatherCompiler.popScopeCheck(day)[0]` (<50% cloud cover, s
    - Posts operator assignments + openscope question.
    - Posts initial weather forecast (`ccForecast`).
    - Posts shift roster to `WEBEX_SHIFT_TRADING_SPACE_ID`.
+   - If any shift is unassigned, posts an "Open shifts needing coverage" callout to the
+     Shift Trading space (`_needed_shifts`) — WebEx has no operator role to ping.
 4. `state.set_session_for_day(day, parent_id=space_id, is_clear=True)` stores the space ID.
 
 ### Creation (manual)
@@ -167,6 +198,9 @@ Command: `cancel` — must be sent **from inside** the session space (not from t
 3. Posts Status: CANCELLED inside the session space.
 4. Writes `sessions.csv`.
 
+**Archiving:** skyBot does NOT auto-archive cancelled session spaces (decision 2026-08-20).
+The admin-operators archive them manually — this keeps `uncancel` simple (no unarchive step).
+
 ### Cancellation (automatic — weather)
 - `daily_check` at 12:05: if weather turns bad and `should_cancel` applies (day-of session, or weekend session from Friday on), posts Status: CANCELLED in the space and sets `is_cancelled=True`.
 - `obs_sess_check` at 15:05: if cloud cover is too high, calls `post_status_cancelled()` on the session space, sets `is_cancelled=True`, and reports "Cancelled" to the Shift Calling space.
@@ -177,7 +211,9 @@ Command: `uncancel` — must be sent from inside the session space.
 1. Sets `is_cancelled=False`, `is_clear=True`.
 2. Posts "Observing session has been uncancelled." inside the space.
 3. Re-posts the current operator schedule (so members can see who's on after any trades).
-4. Writes `sessions.csv`.
+4. @-mentions the schedule coordinator (`SCHEDULE_COORDINATOR_EMAIL`) to recreate the
+   calendar shifts (skyBot does not manage shift calendar events itself — see Section 13).
+5. Writes `sessions.csv`.
 
 ---
 
@@ -239,6 +275,22 @@ Require the sender's email to be in `AUTHORIZED_SHIFTERS`. If not authorized, bo
 | `disable ms` | Disables midnight shift pinging; persists to config.csv |
 | `schedule DAY SHIFT USERNAME` | Updates the schedule CSV (e.g. `schedule mon ES1 broslin1`) |
 | `link session YYYY-MM-DD SPACE_ID` | Re-links the bot to an existing session space (recovery if sessions.csv is out of sync) |
+| `event add\|cancel YYYY-MM-DD HH:MM[-HH:MM] <title>` | Adds or cancels an observatory event (open house, tour, etc.) on the Events space + Google Calendar |
+
+### `event add` / `event cancel` command detail
+
+Format: `event add|cancel YYYY-MM-DD HH:MM[-HH:MM] <title>`
+
+- Time may be a single start (`18:00`, defaults to a 1-hour event) or a range (`18:00-20:00`).
+- Title is everything after the time (spaces allowed).
+- **add:** posts a card to the Events space (`WEBEX_EVENTS_SPACE_ID`) and, if Google Calendar
+  is configured, creates a matching calendar event.
+- **cancel:** deletes calendar events in that window whose summary matches the title, and
+  posts a strikethrough "CANCELLED" card. Give the same date/time you used to add it.
+- The confirmation states which mode ran ("calendar + Events space" vs "Events space
+  (calendar disabled)").
+- For observatory happenings only — NOT observing sessions. The biweekly TIMESHEETS DUE
+  reminder ([Section 3](#3-scheduled-jobs)) uses the same path automatically.
 
 ### `trade` command detail
 
@@ -293,6 +345,9 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | `WEBEX_SHIFT_CALLING_SPACE_ID` | "Shift Calling" space: daily check summaries and evening check status posts |
 | `WEBEX_SHIFT_TRADING_SPACE_ID` | Space where shift rosters are posted when a session space is created |
 | `WEBEX_POPSCOPE_SPACE_ID` | Space for daily popscope go/no-go posts (optional; popscope job is skipped if unset) |
+| `WEBEX_EVENTS_SPACE_ID` | "Events" space for observatory event cards (open house, tours, timesheets); cards skipped if unset |
+| `GOOGLE_SERVICE_ACCOUNT_FILE` | Path to the Google service-account JSON key (optional; calendar writes no-op if unset) |
+| `GOOGLE_CALENDAR_ID` | Calendar to write events to (e.g. `observatory@umbc.edu`); required alongside the key for calendar writes |
 | `WEBHOOK_URL` | Public HTTPS base URL (e.g. ngrok URL); bot registers `{WEBHOOK_URL}/webhook` with WebEx |
 | `FLASK_PORT` | Port Flask listens on (default: 8080) |
 | `AUTHORIZED_SHIFTERS` | Comma-separated emails of mods/shift leads who can use restricted commands |
@@ -445,7 +500,9 @@ Unlike Discord (which used forum threads), each observing session gets a full in
 
 ### No role system
 
-WebEx has no role/group mentions. "Operator needed" currently prints as plain text with no ping. All authorization is handled by email lists in `.env`.
+WebEx has no role/group mentions. Where Discord pinged an operator role, skyBot instead
+posts an "Open shifts needing coverage" callout to the Shift Trading space when a session
+is created with unfilled shifts. All authorization is handled by email lists in `.env`.
 
 ---
 
@@ -458,10 +515,12 @@ The following features exist in the Discord bot (`main.py`) but are not yet impl
 | Popscope automated daily check (12:04) | **Implemented** — `daily_popscope()` posts to the PopScope space (WEBEX_POPSCOPE_SPACE_ID) |
 | Day-of auto-cancellation in daily_check | **Implemented** — day 1 bad weather now cancels, not just "Looks bad" |
 | Weekend/Friday auto-cancellation | **Implemented** — matches Discord; remove if meeting decides weekend sessions happen |
-| Google Calendar integration | Not implemented — architecture TBD |
-| Per-shift partial cancellation (ES/MS/GS) | Blocked by calendar integration |
-| Weather cancel alert to ops/engineering space | Not implemented — no space configured |
-| "Operator needed" group ping | Not implemented — no role system in WebEx |
+| Google Calendar — observatory events (open house/tours/timesheets) | **Implemented** — `event add` + biweekly timesheets via `events_manager.py`/`gcal_client.py`; live once `GOOGLE_*` env vars set |
+| Google Calendar — session/shift events | **Intentionally not ported** — coordinator manages shift calendar manually; uncancel pings them |
+| Per-shift partial cancellation (ES/MS/GS) | **Dropped** — followed from the decision above |
+| Coordinator ping on uncancel | **Implemented** — `_cmd_uncancel` @-mentions `SCHEDULE_COORDINATOR_EMAIL` |
+| Weather cancel alert to ops/engineering space | Backlog — user to set up the space |
+| "Operator needed" group ping | **Implemented (different mechanism)** — open-shifts callout to the Shift Trading space |
 | obs_sess_check status update to sessions space | **Implemented** — evening check result posts to Shift Calling space |
 | Session re-linking command (`set thread` equiv.) | **Implemented** — `link session YYYY-MM-DD SPACE_ID` |
 | GO/NO-GO report log (report.txt) | **Implemented** — `obs_sess_check()` appends to `report.txt` |

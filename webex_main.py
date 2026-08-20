@@ -16,6 +16,8 @@ from apscheduler.triggers.cron import CronTrigger
 
 from webex_client import WebExClient
 from session_manager import SessionManager, SessionStateManager
+from gcal_client import GoogleCalendarClient
+from events_manager import EventsManager
 from webhook_server import app, set_bot
 
 # Store directories
@@ -29,6 +31,13 @@ from ScheduleReader import ScheduleReader
 
 # Load environment variables
 dotenv.load_dotenv(os.path.join(WEBEX_DIR, '.env'))
+
+# Timesheets are due 08:00 every other Monday. Anchor is a known due Monday; the
+# reminder fires on Mondays whose week count from the anchor is even (biweekly).
+TIMESHEETS_ANCHOR = datetime.date(2026, 8, 24)
+TIMESHEETS_TITLE = "TIMESHEETS DUE"
+TIMESHEETS_EVENT_ID = "timesheetsdue"  # fixed id -> idempotent recurring-series creation
+TIMESHEETS_RRULE = ["RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO"]
 
 
 class SkyBotWebEx:
@@ -69,6 +78,14 @@ class SkyBotWebEx:
         self.shift_calling_space_id = os.getenv("WEBEX_SHIFT_CALLING_SPACE_ID")
         self.shift_trading_space_id = os.getenv("WEBEX_SHIFT_TRADING_SPACE_ID")
         self.popscope_space_id = os.getenv("WEBEX_POPSCOPE_SPACE_ID")
+        self.events_space_id = os.getenv("WEBEX_EVENTS_SPACE_ID")
+
+        # Google Calendar + Events board (both optional; no-op if unconfigured)
+        self.gcal = GoogleCalendarClient(
+            service_account_file=os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE"),
+            calendar_id=os.getenv("GOOGLE_CALENDAR_ID"),
+        )
+        self.events = EventsManager(self.client, self.events_space_id, self.gcal)
         self.team_id = self.client.get_team_id_by_name("UMBC Observatory")
         if self.team_id:
             print(f"Found team: UMBC Observatory (ID: {self.team_id})")
@@ -182,6 +199,9 @@ class SkyBotWebEx:
         elif cmd.startswith('link session'):
             if self._check_shifter(person_email, room_id, parent_id):
                 self._cmd_link_session(room_id, cmd, parent_id)
+        elif cmd.startswith('event'):
+            if self._check_shifter(person_email, room_id, parent_id):
+                self._cmd_event(room_id, cmd, parent_id)
 
     def _check_shifter(self, email: str, room_id: str, parent_id: str = None) -> bool:
         """Check if user is authorized and send error if not."""
@@ -231,6 +251,7 @@ class SkyBotWebEx:
             "- **disable ms** - Disable midnight shift pinging (summer months)\n"
             "- **schedule [day] [shift] [operator]** - Update the schedule\n"
             "- **link session YYYY-MM-DD SPACE_ID** - Manually re-link the bot to an existing session space (recovery use)\n"
+            "- **event add|cancel YYYY-MM-DD HH:MM[-HH:MM] Title** - Add or cancel an observatory event (open house, tour, etc.) on the Events space + calendar\n"
         )
         self.client.send_message(room_id, help_md, markdown=help_md, parent_id=parent_id)
 
@@ -373,6 +394,12 @@ class SkyBotWebEx:
         # Post to the session space
         self.session_manager.post_uncancelled(session['parent_id'])
         self._post_schedule(session['parent_id'], session['date'])
+
+        # Ping the schedule coordinator to restore the calendar shifts
+        coord = self.client.mention_person(self.schedule_coordinator_email)
+        note = f"{coord} please recreate the calendar shifts for this session."
+        self.client.send_message(session['parent_id'], note, markdown=note)
+
         self.client.send_message(room_id, "Session has been uncancelled.")
 
     def _cmd_enable_ms(self, room_id: str, parent_id: str = None):
@@ -439,6 +466,36 @@ class SkyBotWebEx:
         self.state.set_session_for_day(day, parent_id=space_id)
         self.state.write_sessions()
         self.client.send_message(room_id, f"Linked {target_date} to space {space_id}.", parent_id=parent_id)
+
+    def _cmd_event(self, room_id: str, cmd: str, parent_id: str = None):
+        """Handle: event add|cancel YYYY-MM-DD HH:MM[-HH:MM] <title>
+        Adds/cancels an observatory event (open house, tour, etc.) on the Events space + calendar."""
+        usage = "Usage: event add|cancel YYYY-MM-DD HH:MM[-HH:MM] <title>  (e.g. event add 2026-09-15 18:00-20:00 Open House)"
+        parts = cmd.split(maxsplit=4)  # ['event', action, date, time, 'title words']
+        if len(parts) < 5 or parts[1] not in ('add', 'cancel'):
+            self.client.send_message(room_id, usage, parent_id=parent_id)
+            return
+
+        _, action, date_s, time_s, title = parts
+        try:
+            date = datetime.date.fromisoformat(date_s)
+            start_s, _, end_s = time_s.partition('-')
+            start = datetime.datetime.combine(date, datetime.time.fromisoformat(start_s))
+            if end_s:
+                end = datetime.datetime.combine(date, datetime.time.fromisoformat(end_s))
+            else:
+                end = start + datetime.timedelta(hours=1)  # ponytail: default 1h; give HH:MM-HH:MM for longer
+        except ValueError:
+            self.client.send_message(room_id, usage, parent_id=parent_id)
+            return
+
+        where = "calendar + Events space" if self.gcal.is_enabled else "Events space (calendar disabled)"
+        if action == 'add':
+            self.events.publish_event(title, start, end)
+            self.client.send_message(room_id, f"Added '{title}' on {date} to the {where}.", parent_id=parent_id)
+        else:
+            self.events.cancel_event(title, start, end)
+            self.client.send_message(room_id, f"Cancelled '{title}' on {date} ({where}).", parent_id=parent_id)
 
     # === Scheduled Tasks ===
 
@@ -554,6 +611,37 @@ class SkyBotWebEx:
 
         print("Popscope check complete")
 
+    def ensure_timesheets_series(self):
+        """Create the recurring 'TIMESHEETS DUE' calendar event (every other Monday
+        08:00) once, if calendar is enabled. Idempotent via a fixed event id, so it's
+        safe to call on every startup. The Events-space cards are still posted per
+        occurrence by timesheets_reminder (WebEx messages can't recur natively)."""
+        if not self.gcal.is_enabled:
+            return
+        start = datetime.datetime.combine(TIMESHEETS_ANCHOR, datetime.time(8, 0))
+        end = start + datetime.timedelta(hours=1)
+        self.gcal.create_event(
+            TIMESHEETS_TITLE, start, end,
+            recurrence=TIMESHEETS_RRULE,
+            event_id=TIMESHEETS_EVENT_ID,
+        )
+        print("Ensured recurring timesheets calendar series")
+
+    def timesheets_reminder(self):
+        """Biweekly Timesheets Due reminder - posts a card to the Events space on every
+        other Monday at 08:00. Self-renewing: the weekly cron fires each Monday and the
+        parity check gates it to every second week. Calendar side is the recurring series
+        (ensure_timesheets_series), so calendar=False here to avoid duplicate events."""
+        today = datetime.date.today()
+        if today.weekday() != 0:  # Mondays only
+            return
+        if ((today - TIMESHEETS_ANCHOR).days // 7) % 2 != 0:  # off week
+            return
+        start = datetime.datetime.combine(today, datetime.time(8, 0))
+        end = start + datetime.timedelta(hours=1)
+        self.events.publish_event(TIMESHEETS_TITLE, start, end, location="", calendar=False)
+        print("Posted biweekly timesheets reminder")
+
     def _check_session(self, day: int, wc: WeatherCompiler):
         """Check/update a session for a specific day."""
         session = self.state.get_session_for_day(day)
@@ -622,11 +710,32 @@ class SkyBotWebEx:
             roster = f"**Observing Session {obs_date}**\n{operator_message}"
             self.client.send_message(self.shift_trading_space_id, roster, markdown=roster)
 
+            # Call out unfilled shifts in Shift Trading (no operator role to ping in WebEx)
+            needed = self._needed_shifts(schedule)
+            if needed:
+                callout = (
+                    f"⚠️ **Open shifts for {obs_date}** needing coverage: "
+                    f"{', '.join(needed)}. Please claim one here."
+                )
+                self.client.send_message(self.shift_trading_space_id, callout, markdown=callout)
+
         return space_id
+
+    def _needed_shifts(self, schedule) -> list:
+        """Names of shifts with no operator assigned (email == '1'), respecting the
+        midnight-shift toggle so disabled MS shifts aren't reported as needed."""
+        shift_names = ['ES1', 'ES2', 'MS1', 'MS2', 'GS1', 'GS2']
+        needed = []
+        for i, name in enumerate(shift_names):
+            if i in [2, 3] and not self.include_midnight_shifts:
+                continue
+            if schedule[i][1] == '1':
+                needed.append(name)
+        return needed
 
     def _post_schedule(self, space_id: str, date: datetime.date):
         """Post the current operator schedule to a session space."""
-        os.chdir(os.path.join(WEBEX_DIR, 'data'))
+        # getSchedule() reads the in-memory schedule (no file IO), so no chdir needed.
         schedule = self.sr.getSchedule(date.weekday())
         message, _ = self._build_operator_message(schedule)
         header = f"**Updated schedule for {date}:**\n{message}"
@@ -788,12 +897,21 @@ def setup_scheduler(bot: SkyBotWebEx) -> BackgroundScheduler:
         name='Evening Session Check'
     )
 
-    # Popscope check at 12:04 UTC (no-op unless WEBEX_POPSCOPE_SPACE_ID is set)
+    # Popscope check at 12:04 UTC - DISABLED to match Discord (dailyPopScope was never
+    # scheduled there either). daily_popscope() is kept; uncomment to enable.
+    # scheduler.add_job(
+    #     bot.daily_popscope,
+    #     CronTrigger(hour=12, minute=4),
+    #     id='daily_popscope',
+    #     name='Daily Popscope Check'
+    # )
+
+    # Timesheets Due reminder: every Monday 08:00; the job self-gates to biweekly
     scheduler.add_job(
-        bot.daily_popscope,
-        CronTrigger(hour=12, minute=4),
-        id='daily_popscope',
-        name='Daily Popscope Check'
+        bot.timesheets_reminder,
+        CronTrigger(day_of_week='mon', hour=8, minute=0),
+        id='timesheets_reminder',
+        name='Biweekly Timesheets Reminder'
     )
 
     return scheduler
@@ -837,6 +955,9 @@ def main():
         print(f"Webhook registered: {webhook_url} (ID: {webhook_id})")
     else:
         print("WARNING: WEBHOOK_URL not set - bot won't receive messages!")
+
+    # Ensure the recurring timesheets calendar series exists (no-op if calendar disabled)
+    bot.ensure_timesheets_series()
 
     # Set up scheduler
     scheduler = setup_scheduler(bot)

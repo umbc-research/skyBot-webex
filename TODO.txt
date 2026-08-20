@@ -1,6 +1,36 @@
 SkyBot WebEx - TODO
 ===================
 
+PROGRESS UPDATE - 2026-08-20
+----------------------------
+  - Real operator emails populated in data/operators.csv (roster of 8).
+  - AUTHORIZED_SHIFTERS set to the 4 admins; SCHEDULE_COORDINATOR_EMAIL = vpalaci2@umbc.edu.
+  - data/schedule.csv rebuilt from the latest GitHub schedule (origin/main).
+  - "Events" space created (mimics the Discord event tab). WEBEX_EVENTS_SPACE_ID set.
+  - Events + Google Calendar: NEW gcal_client.py + events_manager.py.
+      * Events are for OBSERVATORY events (open house, tours, timesheets) - NOT sessions.
+      * `event add YYYY-MM-DD HH:MM[-HH:MM] <title>` (shifter-only) posts a card + calendar event.
+      * Biweekly "TIMESHEETS DUE" reminder auto-posts every other Monday 08:00 (self-renewing).
+      * Google Calendar writes no-op until GOOGLE_SERVICE_ACCOUNT_FILE + GOOGLE_CALENDAR_ID are set.
+  - "Operator needed" now posts an open-shifts callout to the Shift Trading space (no role ping).
+  - Uncancel now @-mentions the coordinator (vpalaci2) to recreate the calendar shifts.
+  - Deliberately NOT doing: per-shift session calendar events / partial cancellation
+    (decision: skybot doesn't manage shift events on the calendar; the coordinator does).
+
+  Remaining (owners noted):
+    - Fresh bot token + permanent hosting: ROY.
+    - Google service account + calendar sharing, then fill the two GOOGLE_* env vars.
+    - Engineering/ops notification space + email notifications: BACKLOG (user to set up).
+
+  Later additions (2026-08-20, cont.):
+    - `event cancel YYYY-MM-DD HH:MM[-HH:MM] <title>` added (mirrors `event add`).
+    - Timesheets now a native recurring Google Calendar series (RRULE, every other Monday)
+      created once on startup via ensure_timesheets_series() (idempotent, id=timesheetsdue).
+      The biweekly job posts the Events-space card only (calendar=False) to avoid duplicates.
+    - Auto-archive on cancel: MANUAL (admin-operators do it) - see open questions below.
+    - Fixed _post_schedule() leaving cwd in data/ (removed an unnecessary os.chdir).
+
+
 MUST HAVE (Core Functionality)
 -------------------------------
 
@@ -11,10 +41,10 @@ Configuration:
   [x] Set up "Shift Calling" space - daily check announcements post here
       (env var: WEBEX_SHIFT_CALLING_SPACE_ID; was previously misnamed "Observing Sessions")
   [x] Set up "Shift Trading" space - shift roster posted here on session creation
-  [ ] Invite actual operators to WebEx, then populate data/operators.csv and data/schedule.csv
-      with their real UMBC emails (currently only bfradki1 and proutyr1 for testing)
-  [ ] Update AUTHORIZED_SHIFTERS in .env to include all shift leads/coordinators
-      (currently only bfradki1@umbc.edu)
+  [x] Invite actual operators to WebEx, then populate data/operators.csv and data/schedule.csv
+      with their real UMBC emails (all added to the UMBC-Observatory group; roster of 8 in data/)
+  [x] Update AUTHORIZED_SHIFTERS in .env to include all shift leads/coordinators
+      (now the 4 admins: agnesy1, vpalaci2, rlolachi, roy.prouty)
   [x] Add permanent key members always added to every OS space
       (PERMANENT_SPACE_MEMBERS env var, merged into member list in _create_session_thread)
 
@@ -40,9 +70,9 @@ Untested Flows:
   [ ] Observing hours calculation - verify output is correct
   [ ] 15:05 re-check: posting weather update inside an existing session space
   [ ] uncancel command - pending Friday meeting to clarify desired behavior
-  [ ] schedule command - read/change schedule via WebEx
-      (blocked on operators.csv being populated with real UMBC emails; in-memory
-      stale-cache bug fixed - changeSchedule() now updates self.schedule directly)
+  [ ] schedule command - read/change schedule via WebEx (NOW UNBLOCKED - operators.csv
+      populated; still needs an end-to-end test in WebEx. In-memory stale-cache bug
+      already fixed - changeSchedule() updates self.schedule directly)
 
 Cleanup:
   [x] Remove temporary "testcheck" command from webex_main.py before production
@@ -71,16 +101,17 @@ PRODUCTION / DEPLOYMENT
 
 OPEN QUESTIONS (bring to Friday meeting)
 -----------------------------------------
-  [ ] Should skyBot auto-archive a session space on cancel, or leave it to moderators?
-      (Pro auto-archive: cleaner active space list. Con: harder to uncancel if archived)
+  [x] Should skyBot auto-archive a session space on cancel, or leave it to moderators?
+      DECISION (2026-08-20): leave it MANUAL - the admin-operators archive session spaces
+      themselves. skyBot does not auto-archive (keeps uncancel simple).
   [ ] Are there typically sessions on Friday, Saturday, and Sunday?
       Currently the bot auto-cancels weekend sessions (Sat/Sun) when the daily check runs
       on Friday. If weekend sessions do happen, should this auto-cancel be removed and
       instead notify moderators to manually decide whether to create the session space?
-  [ ] Popscope automated check - was commented out on Discord, never ran automatically.
-      Popscope = public sidewalk astronomy/outreach events, checks cloud cover sunset to ~9 PM
-      on weekdays only (shorter window than full obs sessions).
-      Should this be automated? If so, where should it post in WebEx?
+  [x] Popscope automated check - was commented out on Discord, never ran automatically.
+      DECISION (2026-08-20): keep it the same as Discord - job left commented out in
+      setup_scheduler(). The `popscope` on-demand command still works; only the automated
+      daily post is disabled.
   [ ] Uncancel functionality - what should happen when a session is uncancelled?
       - Should the session space be unarchived if it was archived?
       - Should skyBot re-post the operator assignments and weather update?
@@ -124,7 +155,8 @@ DISCORD → WEBEX FEATURE GAP AUDIT
 
   [x] Popscope automated daily check (12:04)
       Implemented as daily_popscope() in webex_main.py, mirroring Discord dailyPopScope
-      weekday gating. Skipped silently unless WEBEX_POPSCOPE_SPACE_ID is set in .env.
+      weekday gating. DECISION (2026-08-20): job DISABLED (add_job commented out) to match
+      Discord, where dailyPopScope was never scheduled. Method kept; uncomment to enable.
 
   [x] Day-of auto-cancellation in daily_check
       _check_session() now auto-cancels day 1 (and weekend sessions from Friday on)
@@ -151,38 +183,35 @@ DISCORD → WEBEX FEATURE GAP AUDIT
 
 --- NOTIFICATIONS & PINGS ---
 
-  [ ] "Operator needed" group notification
-      Discord: unassigned shifts used a role mention <@&roleID> so ALL operators got pinged.
-      WebEx: no role system — currently just prints "Operator needed" text with no ping.
-      Options: ping all AUTHORIZED_SHIFTERS individually, post to a general ops space,
-      or add a dedicated WEBEX_OPS_ROLE_SPACE_ID where all operators are members.
+  [x] "Operator needed" group notification
+      DONE (different mechanism than Discord): on session creation, unfilled shifts now
+      trigger an "Open shifts needing coverage" callout posted to the Shift Trading space
+      (_needed_shifts + callout in _create_session_thread). No role ping — WebEx has no roles.
 
   [ ] Weather cancellation alert to ops/engineering space
       Discord: auto-cancels triggered a message to #engineering-chat with a role ping.
       WebEx: auto-cancels only post inside the session space. Nothing goes to a general
       ops space. Should add a notification to WEBEX_ENGINEERING_SPACE_ID on auto-cancel.
 
-  [ ] Coordinator ping on uncancel to recreate calendar shifts
-      Discord: manualUncancel() sent a specific message pinging the schedule coordinator
-      to recreate calendar events ("please recreate the calendar shifts for this session").
-      WebEx: posts to session space but doesn't call out the coordinator specifically
-      or mention the calendar. When calendar integration exists, this should trigger it.
-      For now, should at least DM or @ the coordinator with an explicit reminder.
+  [x] Coordinator ping on uncancel to recreate calendar shifts
+      DONE: _cmd_uncancel now @-mentions SCHEDULE_COORDINATOR_EMAIL (vpalaci2) in the
+      session space: "@Vincent please recreate the calendar shifts for this session."
 
   [ ] Email notifications to observatory@umbc.edu
       (Already tracked above under SHOULD HAVE — repeated here for completeness)
 
 --- CALENDAR INTEGRATION ---
 
-  [ ] Google Calendar: auto-cancel all shifts when full session is cancelled
-      Discord: deleted Discord scheduled events (synced to Google Calendar via Roy's server).
-      WebEx: no equivalent. See "Not Ported" section above for implementation options.
+  [~] Google Calendar: session/shift events
+      DECISION (2026-08-20): skyBot will NOT create or cancel calendar events for observing
+      sessions or shifts. The schedule coordinator (vpalaci2) manages shift events on the
+      calendar manually; uncancel pings them to do so. Discord's per-shift partial
+      cancellation (main.py:326-403) is therefore intentionally NOT ported.
 
-  [ ] Google Calendar: per-shift partial cancellation
-      Discord: cancelSess() had logic to only cancel shifts whose time window had bad weather
-      (ES if early hours bad, MS if mid-night bad, GS if late hours bad).
-      Shift windows vary by time of year (dark hours range changes). Full logic is in main.py:326-403.
-      WebEx: not implemented — depends on calendar integration existing first.
+  [x] Google Calendar: OBSERVATORY events (open house, tours, timesheets)
+      DONE (code): gcal_client.py + events_manager.py. `event add` command creates a calendar
+      event + Events-space card; biweekly TIMESHEETS DUE reminder auto-posts. Calendar writes
+      are live once GOOGLE_SERVICE_ACCOUNT_FILE + GOOGLE_CALENDAR_ID are set (else Events-space only).
 
 --- COMMANDS / BEHAVIOR ---
 
