@@ -214,6 +214,8 @@ class SkyBotWebEx:
             self._cmd_details_today(room_id, parent_id)
         elif cmd == 'sessions':
             self._cmd_sessions(room_id, parent_id)
+        elif cmd == 'roster':
+            self._cmd_roster(room_id, parent_id)
 
         elif cmd.startswith('trade'):
             self._cmd_trade_shift(room_id, cmd, person_email, parent_id)
@@ -296,7 +298,7 @@ class SkyBotWebEx:
                 "**Events and recovery**\n"
                 "- `event add YYYY-MM-DD HH:MM-HH:MM Title` - Add an observatory event (open house, tour). Use `event cancel` to remove one\n"
                 "- `link session YYYY-MM-DD SPACE_ID` - Reconnect the bot to an existing session space if it loses track\n\n"
-                "Source code: https://github.com/outyprouty/skyBot\n"
+                "Full documentation: https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md\n"
             )
         else:
             tomorrow = datetime.date.today() + datetime.timedelta(days=1)
@@ -314,6 +316,7 @@ class SkyBotWebEx:
                 "- `graph` - Weather graph for the next 48 hours\n\n"
                 "**Sessions and shifts**\n"
                 "- `sessions` - Which upcoming nights are GO, cancelled, or still pending\n"
+                "- `roster` - Who the authorized shifters and operators are (usernames)\n"
                 f"- `claim {tomorrow} GS1` - Take a shift that has no operator yet\n"
                 f"- `trade {tomorrow} GS1 name@umbc.edu` - Give your own shift to someone else\n\n"
                 "Shifts: ES = Evening Shift, MS = Midnight Shift, GS = Graveyard Shift, each with a 1 and a 2 "
@@ -352,6 +355,23 @@ class SkyBotWebEx:
         wc = WeatherCompiler()
         details = wc.ccForecast(1, False)
         self.client.send_message(room_id, details, details, parent_id=parent_id)
+
+    def _cmd_roster(self, room_id: str, parent_id: str = None):
+        """Handle roster command - usernames of authorized shifters and operators."""
+        shifters = sorted({e.split('@')[0].lower() for e in self.authorized_shifters})
+        operators = set()
+        try:
+            with open(self.operators_path) as f:
+                operators = {line.split(',')[0].strip().lower() for line in f if line.strip()}
+        except FileNotFoundError:
+            pass
+        operators = sorted(operators)
+
+        def section(title, names):
+            return f"**{title}** ({len(names)})\n{', '.join(names) if names else 'none'}"
+
+        msg = section("Authorized shifters", shifters) + "\n\n" + section("Operators on the roster", operators)
+        self.client.send_message(room_id, msg, markdown=msg, parent_id=parent_id)
 
     def _cmd_sessions(self, room_id: str, parent_id: str = None):
         """Handle sessions command - list recent sessions."""

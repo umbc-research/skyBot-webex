@@ -454,9 +454,10 @@ def test_help_messages():
     general, shifters = (t for room, t in bot.client.sent)
 
     assert "drive.google.com/file/d/1G1tbS53TBHvr76NuH4n1vADuXVu-dCDg" in general, "handbook link"
-    for cmd in ("`details`", "`graph`", "`sessions`", "`claim ", "`trade ", "`ping`", "`help shifters`"):
+    for cmd in ("`details`", "`graph`", "`sessions`", "`roster`", "`claim ", "`trade ", "`ping`", "`help shifters`"):
         assert cmd in general, cmd
     assert "check sessions" not in general and "link session" not in general, "shifter commands stay out of the general help"
+    assert "https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md" in shifters, "wiki link"
     for cmd in ("`check sessions`", "`cancel`", "`schedule ", "`auto ms`", "`enable ms`", "`event add", "`link session"):
         assert cmd in shifters, cmd
     assert all(len(t.encode()) < 7000 for t in (general, shifters)), "must fit in one WebEx message"
@@ -539,6 +540,24 @@ def test_auto_midnight_shifts_and_hours():
     assert bot.ms_mode == "auto" and bot._ms_active(winter) and not bot._ms_active(summer)
 
 
+def test_roster_command():
+    bot = make_bot(WED, clear=True)
+    bot.authorized_shifters = ["Zed@umbc.edu", "amy@umbc.edu", "zed@umbc.edu"]
+    bot.operators_path = os.path.join(tempfile.mkdtemp(), "operators.csv")
+    with open(bot.operators_path, "w") as f:
+        f.write("solson1,solson1@umbc.edu\nbroslin1,broslin1@umbc.edu\n\n")
+    bot.handle_message("R", "roster", "anyone@umbc.edu", "m")
+    text = bot.client.sent[-1][1]
+    assert "**Authorized shifters** (2)\namy, zed" in text, text
+    assert "**Operators on the roster** (2)\nbroslin1, solson1" in text, text
+    assert "@" not in text, "usernames only, no emails"
+
+    bot.authorized_shifters = []
+    bot.operators_path = "/nonexistent/operators.csv"
+    bot.handle_message("R", "roster", "anyone@umbc.edu", "m")
+    assert "(0)\nnone" in bot.client.sent[-1][1]
+
+
 def test_schedule_change_updates_memory():
     # changeSchedule() must update self.schedule in-memory, not just the CSV on
     # disk, or a running bot keeps using the old assignment until restarted.
@@ -599,6 +618,7 @@ if __name__ == "__main__":
     test_shift_log()
     test_command_logging_and_details()
     test_help_messages()
+    test_roster_command()
     test_shift_hours_table()
     test_auto_midnight_shifts_and_hours()
     test_schedule_change_updates_memory()

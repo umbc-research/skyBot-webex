@@ -237,6 +237,7 @@ Y2lzY29zcGFyazov...,2026-06-29,1,0   ← day 1 (today)
 | `details` | Posts cloud cover tables (18:00–05:00) for the next 3 nights as one message |
 | `details today` | Same but only tonight |
 | `details extended` | Cloud cover 18:00–10:00 (includes morning hours) |
+| `roster` | Lists the usernames of authorized shifters and of operators in operators.csv (anyone can run it) |
 | `sessions` | Lists session status (GO/Cancelled/Pending/None) for today + next 3 days |
 
 All general commands work from any space the bot is in.
