@@ -104,6 +104,9 @@ def make_bot(today, clear):
     bot.shift_trading_space_id = None
     bot.overrides_path = os.path.join(tempfile.mkdtemp(), "shift_overrides.csv")
     bot.shift_overrides = {}
+    bot.shift_log_path = os.path.join(tempfile.mkdtemp(), "shift_log.csv")
+    bot.include_midnight_shifts = False
+    bot.sr = types.SimpleNamespace(getSchedule=lambda weekday: [("ES1", "op1@umbc.edu")] + [("X", "1")] * 5)
     bot._create_session_thread = lambda day, wc: "NEWSPACE"
     bot.permanent_space_members = []
     return bot
@@ -360,6 +363,52 @@ def test_trade_permissions():
     assert bot._schedule_for(WED)[4][1] == "y@umbc.edu"
 
 
+def _log_rows(bot):
+    import csv
+    with open(bot.shift_log_path, newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def test_shift_log():
+    global _current_wc
+    bot = make_bot(WED, clear=True)
+    night = "2026-07-08"
+    with open(bot.shift_log_path, "w") as f:
+        f.write("date,shift,operator,weather_call,outcome,missed\n2026-07-01,ES1,old@umbc.edu,GO,staffed,0\n")
+
+    # Clear night: ES1 staffed, the rest unfilled; MS shifts omitted while disabled
+    bot.daily_check()
+    tonight = [r for r in _log_rows(bot) if r["date"] == night]
+    assert [r["shift"] for r in tonight] == ["ES1", "ES2", "GS1", "GS2"], tonight
+    assert tonight[0]["outcome"] == "staffed" and tonight[0]["missed"] == "0" and tonight[0]["operator"] == "op1@umbc.edu"
+    assert all(r["outcome"] == "unfilled" and r["missed"] == "1" and r["weather_call"] == "GO" for r in tonight[1:])
+
+    # Evening check cancels for weather: same rows are replaced, not duplicated; older dates kept
+    _current_wc = FakeWC(False)
+    bot.obs_sess_check()
+    rows = _log_rows(bot)
+    tonight = [r for r in rows if r["date"] == night]
+    assert len(tonight) == 4 and all(r["outcome"] == "cancelled" and r["missed"] == "1" and r["weather_call"] == "CANCELLED" for r in tonight)
+    assert any(r["date"] == "2026-07-01" and r["operator"] == "old@umbc.edu" for r in rows)
+
+    # Midnight shifts appear once enabled
+    bot.include_midnight_shifts = True
+    bot._log_tonight()
+    assert len([r for r in _log_rows(bot) if r["date"] == night]) == 6
+
+    # Manual uncancel (inside the session space) flips it back
+    bot.state.set_session_for_day(1, parent_id="SPACE1", is_cancelled=True)
+    bot.schedule_coordinator_email = "c@umbc.edu"
+    bot._cmd_uncancel("SPACE1")
+    assert {r["weather_call"] for r in _log_rows(bot) if r["date"] == night} == {"GO"}
+
+    # A claim for tonight updates that shift's row
+    bot = _trade_bot()
+    bot.handle_message("ROOM", "claim 2026-07-08 ES2", "new@umbc.edu", "m")
+    es2 = next(r for r in _log_rows(bot) if r["shift"] == "ES2")
+    assert es2["operator"] == "new@umbc.edu" and es2["outcome"] == "staffed" and es2["missed"] == "0"
+
+
 def test_schedule_change_updates_memory():
     # changeSchedule() must update self.schedule in-memory, not just the CSV on
     # disk, or a running bot keeps using the old assignment until restarted.
@@ -417,6 +466,7 @@ if __name__ == "__main__":
     test_normalize_room_id()
     test_claim_open_shift()
     test_trade_permissions()
+    test_shift_log()
     test_schedule_change_updates_memory()
     test_link_session_command()
     print("All scheduled-job logic checks passed")

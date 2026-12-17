@@ -299,6 +299,21 @@ Only open shifts ("Operator needed") can be claimed; an assigned shift is refuse
 
 Trades and claims apply to that night only; the weekly schedule (`schedule.csv`) is unchanged. Overrides are stored in `data/shift_overrides.csv` (`date,shift_index,email`), survive restarts, and are dropped once the date passes. The roster, open-shift callouts, and the "Updated schedule" post all include them.
 
+### Shift log (`data/shift_log.csv`)
+
+A CSV for reporting on shifts that could have been held. Every night, one row per shift (MS1/MS2 only while midnight shifts are enabled):
+
+| Column | Values |
+|---|---|
+| `date` | Night (YYYY-MM-DD) |
+| `shift` | ES1, ES2, MS1, MS2, GS1, GS2 |
+| `operator` | Email, blank if nobody is assigned |
+| `weather_call` | `GO` or `CANCELLED` (the session's final status) |
+| `outcome` | `staffed` (GO, operator assigned), `unfilled` (GO, nobody signed up), `cancelled` (session cancelled, whether by weather or manually) |
+| `missed` | `1` for `unfilled` and `cancelled`, `0` for `staffed` |
+
+Rows for tonight are rewritten whenever tonight's status changes (the 12:05 check, the 15:05 check, `cancel`, `uncancel`, `create session`, and any `claim`/`trade` for tonight), so the last write before midnight is the final record. Nights the bot never saw (for example, it was down for the whole day) have no rows. The file is git-ignored; copy it off the server for reporting. A failure to write it is logged and never interrupts a command or job.
+
 ### `schedule` command detail
 
 Format: `schedule DAY SHIFT USERNAME`

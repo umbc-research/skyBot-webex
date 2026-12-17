@@ -6,6 +6,7 @@ Observatory session management bot for WebEx.
 
 import os
 import sys
+import csv
 import socket
 import datetime
 import logging
@@ -42,6 +43,7 @@ TIMESHEETS_EVENT_ID = "timesheetsdue"  # fixed id -> idempotent recurring-series
 TIMESHEETS_RRULE = ["RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO"]
 SESSION_LOCK = Lock()
 SHIFT_NAMES = ['ES1', 'ES2', 'MS1', 'MS2', 'GS1', 'GS2']
+SHIFT_LOG_HEADER = ['date', 'shift', 'operator', 'weather_call', 'outcome', 'missed']
 
 
 def _with_session_lock(method):
@@ -77,6 +79,7 @@ class SkyBotWebEx:
         # One-night shift trades/claims (the weekly schedule itself is left unchanged)
         self.overrides_path = os.path.join(WEBEX_DIR, "data/shift_overrides.csv")
         self.operators_path = os.path.join(WEBEX_DIR, "data/operators.csv")
+        self.shift_log_path = os.path.join(WEBEX_DIR, "data/shift_log.csv")
         self._load_overrides()
 
         # GO/NO-GO log path (mirrors Discord's report.txt)
@@ -370,6 +373,8 @@ class SkyBotWebEx:
         space_id = self._create_session_thread(day, wc)
         self.state.set_session_for_day(day, parent_id=space_id, is_clear=True)
         self.state.write_sessions()
+        if day == 1:
+            self._log_tonight()
         self.client.send_message(room_id, f"Session space created for {target_date}.", parent_id=parent_id)
 
     @_with_session_lock
@@ -392,6 +397,8 @@ class SkyBotWebEx:
         # Cancel the session
         self.state.set_session_for_day(day, is_cancelled=True, is_clear=False)
         self.state.write_sessions()
+        if day == 1:
+            self._log_tonight()
 
         # Post to the session thread
         self.session_manager.post_status_cancelled(session['parent_id'])
@@ -417,6 +424,8 @@ class SkyBotWebEx:
         # Uncancel the session
         self.state.set_session_for_day(day, is_cancelled=False, is_clear=True)
         self.state.write_sessions()
+        if day == 1:
+            self._log_tonight()
 
         # Post to the session space
         self.session_manager.post_uncancelled(session['parent_id'])
@@ -545,6 +554,7 @@ class SkyBotWebEx:
             self._check_session(day, wc)
 
         self.state.write_sessions()
+        self._log_tonight()
 
         status_lines = []
         for day in [1, 2, 3]:
@@ -612,6 +622,7 @@ class SkyBotWebEx:
                 f.write(datetime.date.today().strftime('%Y%m%d') + f" {log_status}\n")
 
         self.state.write_sessions()
+        self._log_tonight()
         print("Obs session check complete")
 
     def ensure_timesheets_series(self):
@@ -807,6 +818,43 @@ class SkyBotWebEx:
             pass
         return False
 
+    def _log_tonight(self):
+        """Rewrite tonight's rows in shift_log.csv (one row per shift) from the current state.
+        Called whenever tonight's status changes, so the last write before midnight stands.
+        Never lets a logging problem break the calling command or job."""
+        try:
+            today = datetime.date.today()
+            cancelled = self.state.get_session_for_day(1)['is_cancelled']
+            date = str(today)
+            schedule = self._schedule_for(today)
+
+            rows = []
+            for i, name in enumerate(SHIFT_NAMES):
+                if i in (2, 3) and not self.include_midnight_shifts:
+                    continue
+                operator = '' if schedule[i][1] == '1' else schedule[i][1]
+                if cancelled:
+                    outcome = 'cancelled'
+                elif not operator:
+                    outcome = 'unfilled'
+                else:
+                    outcome = 'staffed'
+                rows.append([date, name, operator, 'CANCELLED' if cancelled else 'GO',
+                             outcome, 0 if outcome == 'staffed' else 1])
+
+            kept = []
+            try:
+                with open(self.shift_log_path, newline='') as f:
+                    kept = [r for r in list(csv.reader(f))[1:] if r and r[0] != date]
+            except FileNotFoundError:
+                pass
+            with open(self.shift_log_path, 'w', newline='') as f:
+                writer = csv.writer(f)
+                writer.writerow(SHIFT_LOG_HEADER)
+                writer.writerows(kept + rows)
+        except Exception:
+            logging.getLogger(__name__).exception("Could not update shift_log.csv")
+
     def _load_overrides(self):
         self.shift_overrides = {}
         try:
@@ -885,6 +933,8 @@ class SkyBotWebEx:
             confirmation = f"Trade confirmed: {shift_name} on {target_date} transferred to {new_email}."
         self.client.send_message(space_id, announcement, markdown=announcement)
         self._post_schedule(space_id, target_date)
+        if target_date == datetime.date.today():
+            self._log_tonight()
         self.client.send_message(room_id, confirmation, parent_id=parent_id)
 
     @_with_session_lock
