@@ -8,6 +8,7 @@ import os
 import sys
 import socket
 import datetime
+import logging
 from functools import wraps
 from threading import Lock
 
@@ -192,9 +193,7 @@ class SkyBotWebEx:
         # Shifter-only commands
         elif cmd == 'check sessions':
             if self._check_shifter(person_email, room_id, parent_id):
-                self.daily_check()
-                if room_id != self.shift_calling_space_id or parent_id:
-                    self.client.send_message(room_id, "Daily checks complete", parent_id=parent_id)
+                self._cmd_check_sessions(room_id, parent_id)
         elif cmd.startswith('create session'):
             if self._check_shifter(person_email, room_id, parent_id):
                 self._cmd_create_session(room_id, cmd, parent_id)
@@ -228,6 +227,20 @@ class SkyBotWebEx:
         return False
 
     # === Command Implementations ===
+
+    def _cmd_check_sessions(self, room_id: str, parent_id: str = None):
+        """Run the daily check and report back where it was requested."""
+        self.client.send_message(room_id, "Checking tonight and the next two nights…", parent_id=parent_id)
+        try:
+            self.daily_check(reply_room_id=room_id, reply_parent_id=parent_id)
+        except Exception:
+            logging.getLogger(__name__).exception("On-demand session check failed")
+            self.client.send_message(
+                room_id,
+                "The session check encountered an error. Some updates may have already been applied. "
+                "See the SkyBot service log for details.",
+                parent_id=parent_id,
+            )
 
     def _cmd_ping(self, room_id: str, parent_id: str = None):
         """Handle ping command."""
@@ -523,7 +536,7 @@ class SkyBotWebEx:
     # === Scheduled Tasks ===
 
     @_with_session_lock
-    def daily_check(self):
+    def daily_check(self, reply_room_id: str = None, reply_parent_id: str = None):
         """
         Daily weather check - runs at 12:05 UTC.
         Creates new session threads and updates existing ones.
@@ -537,18 +550,28 @@ class SkyBotWebEx:
 
         self.state.write_sessions()
 
-        # Post per-day status to Shift Calling space
-        if self.shift_calling_space_id:
-            for day in [1, 2, 3]:
-                session = self.state.get_session_for_day(day)
-                date_str = session['date'].strftime('%Y-%m-%d')
-                if session['is_cancelled']:
-                    status = "Cancelled"
-                elif session['is_clear']:
-                    status = "Go!"
-                else:
-                    status = "Looks bad"
-                self.client.send_message(self.shift_calling_space_id, f"{date_str}: {status}")
+        status_lines = []
+        for day in [1, 2, 3]:
+            session = self.state.get_session_for_day(day)
+            date_str = session['date'].strftime('%Y-%m-%d')
+            if session['is_cancelled']:
+                status = "Cancelled"
+            elif session['is_clear']:
+                status = "Go!"
+            else:
+                status = "Looks bad"
+            status_lines.append(f"{date_str}: {status}")
+
+        if reply_room_id:
+            self.client.send_message(
+                reply_room_id,
+                "\n".join(["Daily checks complete", *status_lines]),
+                parent_id=reply_parent_id,
+            )
+
+        if self.shift_calling_space_id and (self.shift_calling_space_id != reply_room_id or reply_parent_id):
+            for line in status_lines:
+                self.client.send_message(self.shift_calling_space_id, line)
             self.client.send_message(self.shift_calling_space_id, "Daily checks complete")
 
         print("Daily check complete")

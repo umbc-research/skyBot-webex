@@ -84,7 +84,7 @@ All jobs run via APScheduler `BackgroundScheduler` with `CronTrigger`. Times are
 2. Writes updated state to `sessions.csv` using each session's date.
 3. Posts a 3-line GO/Looks bad/Cancelled summary to the Shift Calling space (`WEBEX_SHIFT_CALLING_SPACE_ID`).
 
-An authorized shifter can run the same check on demand with `@skyBot check sessions`.
+An authorized shifter can run the same check on demand with `@skyBot check sessions`. The bot acknowledges the request and replies with the three-night summary or an error in the same space or thread.
 
 **`_check_session(day, wc)` logic:**
 ```
