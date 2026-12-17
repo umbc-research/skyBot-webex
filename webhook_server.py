@@ -5,7 +5,9 @@ Receives incoming messages from WebEx and routes them to the bot.
 """
 
 from flask import Flask, request, jsonify
+import logging
 import os
+import threading
 
 app = Flask(__name__)
 
@@ -17,6 +19,13 @@ def set_bot(bot_instance):
     """Set the bot instance for handling commands."""
     global _bot
     _bot = bot_instance
+
+
+def _run_command(**kwargs):
+    try:
+        _bot.handle_message(**kwargs)
+    except Exception:
+        logging.getLogger(__name__).exception("Command handler failed")
 
 
 @app.route('/health', methods=['GET'])
@@ -65,14 +74,19 @@ def webhook_handler():
         message = _bot.client.get_message(message_id)
         message_text = message.text or ''
 
-        # Route to command handler
-        _bot.handle_message(
-            room_id=room_id,
-            message_text=message_text,
-            person_email=person_email,
-            message_id=message_id,
-            parent_id=getattr(message, 'parentId', None)
-        )
+        # Handle in the background so slow commands (e.g. check sessions) don't
+        # outlast WebEx's webhook timeout and trigger retries/duplicate runs.
+        threading.Thread(
+            target=_run_command,
+            kwargs=dict(
+                room_id=room_id,
+                message_text=message_text,
+                person_email=person_email,
+                message_id=message_id,
+                parent_id=getattr(message, 'parentId', None),
+            ),
+            daemon=True,
+        ).start()
 
         return jsonify({'status': 'ok'})
 

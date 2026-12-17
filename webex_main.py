@@ -163,7 +163,7 @@ class SkyBotWebEx:
         """
         # WebEx strips the @mention in group spaces, so the bot may receive
         # "ping" instead of "skybot ping". Strip the "skybot" prefix if present.
-        cmd = message_text.lower().strip()
+        cmd = ' '.join(message_text.lower().split())
         if cmd.startswith('skybot '):
             cmd = cmd[7:]  # Remove "skybot " prefix
         elif cmd == 'skybot':
