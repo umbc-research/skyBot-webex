@@ -231,7 +231,8 @@ Y2lzY29zcGFyazov...,2026-06-29,1,0   ← day 1 (today)
 | Command | What it does |
 |---|---|
 | `ping` | Replies with the hostname running the bot |
-| `help` | Posts full command reference (markdown formatted) |
+| `help` | Plain-language guide for everyone: weather, sessions/shifts, what the bot does automatically |
+| `help shifters` | Lists the authorized-shifter commands (kept out of the general help) |
 | `graph` | Sends the NOAA 48-hour weather forecast image |
 | `details` | Posts cloud cover tables (18:00–05:00) for the next 3 nights as one message |
 | `details today` | Same but only tonight |

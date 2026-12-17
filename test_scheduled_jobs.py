@@ -447,6 +447,20 @@ def test_command_logging_and_details():
     assert "delivered" not in out.getvalue()
 
 
+def test_help_messages():
+    bot = make_bot(WED, clear=True)
+    bot.handle_message("R", "help", "a@umbc.edu", "m")
+    bot.handle_message("R", "skyBot help shifters", "a@umbc.edu", "m")
+    general, shifters = (t for room, t in bot.client.sent)
+
+    for cmd in ("`details`", "`graph`", "`sessions`", "`claim ", "`trade ", "`ping`", "`help shifters`"):
+        assert cmd in general, cmd
+    assert "check sessions" not in general and "link session" not in general, "shifter commands stay out of the general help"
+    for cmd in ("`check sessions`", "`cancel`", "`schedule ", "`enable ms`", "`event add", "`link session"):
+        assert cmd in shifters, cmd
+    assert all(len(t.encode()) < 7000 for t in (general, shifters)), "must fit in one WebEx message"
+
+
 def test_schedule_change_updates_memory():
     # changeSchedule() must update self.schedule in-memory, not just the CSV on
     # disk, or a running bot keeps using the old assignment until restarted.
@@ -506,6 +520,7 @@ if __name__ == "__main__":
     test_trade_permissions()
     test_shift_log()
     test_command_logging_and_details()
+    test_help_messages()
     test_schedule_change_updates_memory()
     test_link_session_command()
     print("All scheduled-job logic checks passed")

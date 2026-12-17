@@ -191,6 +191,8 @@ class SkyBotWebEx:
             self._cmd_ping(room_id, parent_id)
         elif cmd == 'help':
             self._cmd_help(room_id, parent_id)
+        elif cmd in ('help shifters', 'help shifter'):
+            self._cmd_help(room_id, parent_id, shifters=True)
         elif cmd == 'graph':
             self._cmd_graph(room_id, parent_id)
         elif cmd == 'details':
@@ -267,42 +269,56 @@ class SkyBotWebEx:
         hostname = socket.getfqdn(socket.gethostname())
         self.client.send_message(room_id, f"O lord, he runnin on {hostname}", parent_id=parent_id)
 
-    def _cmd_help(self, room_id: str, parent_id: str = None):
-        """Handle help command with WebEx-formatted markdown."""
-        help_md = (
-            "**skyBot** - UMBC Observatory Bot\n"
-            "git: https://github.com/outyprouty/skyBot\n\n"
-            "skyBot uses NOAA to gather sky data and organize it for easy viewing.\n\n"
-            "---\n"
-            "**Automatic Actions**\n\n"
-            "- **Daily Checks**: Every day at 12:05, skyBot checks the average cloud cover for the next three nights. "
-            "It sends a summary and creates observing session threads if the night is clear.\n"
-            "- **Obs Session Check**: Every day at 15:05, if an obs session is scheduled, skyBot rechecks cloud cover "
-            "and reports if it's still clear.\n\n"
-            "A clear night = NOAA says a 4-hour rolling average of cloud cover (sunset to sunrise) is 30% or less.\n\n"
-            "---\n"
-            "**General Commands** (anyone)\n\n"
-            "- **graph** - Weather graph for the next 48 hours\n"
-            "- **details** - Cloud cover for dark hours, next 3 days\n"
-            "- **details today** - Cloud cover for dark hours, today only\n"
-            "- **details extended** - Cloud cover 18:00-05:00, then 05:00-10:00\n"
-            "- **ping** - Show host running skyBot\n"
-            "- **help** - This message\n"
-            "- **sessions** - Show recent session status\n"
-            "- **claim YYYY-MM-DD SHIFT** - Take an open shift for yourself (listed operators only, next 3 days)\n"
-            "- **trade YYYY-MM-DD SHIFT new_email** - Give your shift to someone else (shifters can trade any shift)\n\n"
-            "---\n"
-            "**Shifter Commands** (authorized only)\n\n"
-            "- **check sessions** - Run the daily weather and session check for tonight and the next two nights\n"
-            "- **create session YYYY-MM-DD** - Manually create a session space for a given date (today to day+2)\n"
-            "- **cancel** - Cancel an observing session (use inside session space)\n"
-            "- **uncancel** - Uncancel a previously cancelled session (use inside session space)\n"
-            "- **enable ms** - Enable midnight shift pinging (winter months)\n"
-            "- **disable ms** - Disable midnight shift pinging (summer months)\n"
-            "- **schedule [day] [shift] [operator]** - Update the schedule\n"
-            "- **link session YYYY-MM-DD SPACE_ID** - Manually re-link the bot to an existing session space (recovery use)\n"
-            "- **event add|cancel YYYY-MM-DD HH:MM[-HH:MM] Title** - Add or cancel an observatory event (open house, tour, etc.) on the Events space + calendar\n"
-        )
+    def _cmd_help(self, room_id: str, parent_id: str = None, shifters: bool = False):
+        """Handle help (everyone) and help shifters (authorized-only commands)."""
+        if shifters:
+            help_md = (
+                "**skyBot - Shifter commands**\n"
+                "These only work for authorized shifters. Dates are YYYY-MM-DD.\n\n"
+                "**Sessions**\n"
+                "- `check sessions` - Run the weather check now for tonight and the next two nights\n"
+                "- `create session YYYY-MM-DD` - Make a session space by hand (today through two days out)\n"
+                "- `cancel` / `uncancel` - Cancel or restore a session. Send it inside that night's session space\n\n"
+                "**Schedule**\n"
+                "- `schedule mon ES1 username` - Change the repeating weekly schedule (day, shift, UMBC username)\n"
+                "- `trade YYYY-MM-DD SHIFT email` - Move any shift to someone else, even if it isn't yours\n"
+                "- `enable ms` / `disable ms` - Turn midnight shifts on (winter) or off (summer)\n\n"
+                "**Events and recovery**\n"
+                "- `event add YYYY-MM-DD HH:MM-HH:MM Title` - Add an observatory event (open house, tour). Use `event cancel` to remove one\n"
+                "- `link session YYYY-MM-DD SPACE_ID` - Reconnect the bot to an existing session space if it loses track\n\n"
+                "Source code: https://github.com/outyprouty/skyBot\n"
+            )
+        else:
+            tomorrow = datetime.date.today() + datetime.timedelta(days=1)
+            help_md = (
+                "**skyBot** - the UMBC Observatory helper\n"
+                "skyBot watches the weather for the next three nights, makes a space for every night we can "
+                "observe, and helps you pick up or swap shifts.\n\n"
+                "**How to use it**\n"
+                "In a group space, @mention skyBot and then type a command, like `@skyBot sessions`. "
+                "In a direct message, just type the command.\n\n"
+                "**Check the weather**\n"
+                "- `details` - Cloud cover for tonight and the next two nights\n"
+                "- `details today` - Tonight only\n"
+                "- `details extended` - Also includes the early morning hours\n"
+                "- `graph` - Weather graph for the next 48 hours\n\n"
+                "**Sessions and shifts**\n"
+                "- `sessions` - Which upcoming nights are GO, cancelled, or still pending\n"
+                f"- `claim {tomorrow} GS1` - Take a shift that has no operator yet\n"
+                f"- `trade {tomorrow} GS1 name@umbc.edu` - Give your own shift to someone else\n\n"
+                "Shifts: ES = Evening Shift, MS = Midnight Shift, GS = Graveyard Shift, each with a 1 and a 2 "
+                "(ES1, ES2, MS1, MS2, GS1, GS2). Dates are YYYY-MM-DD, "
+                "and `claim` and `trade` work for tonight and the next two nights. "
+                "Only operators on the roster can claim a shift.\n\n"
+                "**What skyBot does on its own**\n"
+                "- Around 12:05 pm it checks the forecast, creates a space for each clear night, and posts a summary to Shift Calling.\n"
+                "- Around 3:05 pm it checks tonight again and cancels the session if the weather turned bad.\n"
+                "- A night counts as clear when cloud cover averages 30% or less over a four-hour stretch between sunset and sunrise.\n\n"
+                "**Other**\n"
+                "- `ping` - Check that skyBot is awake\n"
+                "- `help` - Show this message\n"
+                "- `help shifters` - Commands for authorized shifters\n"
+            )
         self.client.send_message(room_id, help_md, markdown=help_md, parent_id=parent_id)
 
     def _cmd_graph(self, room_id: str, parent_id: str = None):
