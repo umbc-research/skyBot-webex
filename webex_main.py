@@ -322,7 +322,7 @@ class SkyBotWebEx:
                 "Shifts: ES = Evening Shift, MS = Midnight Shift, GS = Graveyard Shift, each with a 1 and a 2 "
                 "(ES1, ES2, MS1, MS2, GS1, GS2). Dates are YYYY-MM-DD, "
                 "and `claim` and `trade` work for tonight and the next two nights. "
-                "Only operators on the roster can claim a shift.\n\n"
+                "Operators and shifters can claim a shift; `roster` shows who they are.\n\n"
                 "**Shift hours**\n"
                 "Shift hours change through the year as the nights get longer and shorter, and the long winter nights "
                 "(late October to late March) add the two Midnight shifts. Each session space shows that night's hours next to every shift, "
@@ -861,8 +861,11 @@ class SkyBotWebEx:
                 schedule[i][1] = email
         return schedule
 
-    def _is_operator(self, email: str) -> bool:
-        """True if the email is listed in operators.csv (re-read each time so edits apply immediately)."""
+    def _can_work_shifts(self, email: str) -> bool:
+        """True for operators listed in operators.csv (re-read each time so edits apply
+        immediately) and for authorized shifters."""
+        if self.client.is_authorized(email, self.authorized_shifters):
+            return True
         try:
             with open(self.operators_path) as f:
                 for line in f.read().splitlines():
@@ -1021,10 +1024,10 @@ class SkyBotWebEx:
             return
 
         new_email = parts[3].lower()
-        if not self._is_operator(new_email):
+        if not self._can_work_shifts(new_email):
             self.client.send_message(
                 room_id,
-                f"{new_email} is not listed in operators.csv, so they can't be assigned a shift.",
+                f"{new_email} is not an operator or shifter (see `roster`), so they can't be assigned a shift.",
                 parent_id=parent_id
             )
             return
@@ -1036,7 +1039,7 @@ class SkyBotWebEx:
 
     @_with_session_lock
     def _cmd_claim_shift(self, room_id: str, cmd: str, person_email: str, parent_id: str = None):
-        """Handle claim YYYY-MM-DD SHIFT - any operator in operators.csv can take an open shift."""
+        """Handle claim YYYY-MM-DD SHIFT - any listed operator or authorized shifter can take an open shift."""
         parts = cmd.split()
         if len(parts) != 3:
             self.client.send_message(
@@ -1044,10 +1047,10 @@ class SkyBotWebEx:
             )
             return
 
-        if not self._is_operator(person_email):
+        if not self._can_work_shifts(person_email):
             self.client.send_message(
                 room_id,
-                "Only operators listed in operators.csv can claim shifts. Ask a shifter to add you.",
+                "Only operators and shifters can claim shifts (see `roster`). Ask a shifter to add you to the operator list.",
                 parent_id=parent_id
             )
             return

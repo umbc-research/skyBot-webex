@@ -317,10 +317,16 @@ def test_claim_open_shift():
     bot.client.sent.clear()
     bot.handle_message("ROOM", "claim 2026-07-08 GS1", "stranger@umbc.edu", "m")
     assert bot._schedule_for(WED)[4][1] == "1"
-    assert any("operators.csv" in t for room, t in bot.client.sent)
+    assert any("Only operators and shifters" in t for room, t in bot.client.sent)
     bot.handle_message("ROOM", "claim 2026-07-08 GS1", "OTHER@umbc.edu", "m")
     assert bot._schedule_for(WED)[4][1] == "other@umbc.edu"
     bot.shift_overrides.pop((WED, 4))
+    bot._save_overrides()
+
+    # An authorized shifter who is not in operators.csv can claim too
+    bot.handle_message("ROOM", "claim 2026-07-08 GS2", "mod@umbc.edu", "m")
+    assert bot._schedule_for(WED)[5][1] == "mod@umbc.edu"
+    bot.shift_overrides.pop((WED, 5))
     bot._save_overrides()
 
     # Weekly schedule itself untouched; other dates unaffected
@@ -356,7 +362,7 @@ def test_trade_permissions():
     bot.client.sent.clear()
     bot.handle_message("ROOM", "trade 2026-07-08 GS1 nobody@umbc.edu", "mod@umbc.edu", "m")
     assert bot._schedule_for(WED)[4][1] == "1"
-    assert any("not listed in operators.csv" in t for room, t in bot.client.sent)
+    assert any("not an operator or shifter" in t for room, t in bot.client.sent)
 
     # Shifter can assign an open shift directly
     bot.handle_message("ROOM", "trade 2026-07-08 GS1 y@umbc.edu", "mod@umbc.edu", "m")

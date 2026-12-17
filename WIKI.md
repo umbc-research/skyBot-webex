@@ -293,7 +293,7 @@ Behavior:
 
 ### `claim` command detail
 
-Format: `claim YYYY-MM-DD SHIFT` — usable by anyone listed in `data/operators.csv` (matched by email, case-insensitive; the file is re-read on every claim, so no restart is needed after adding someone). Works from any space the bot is in; the open-shift callout in Shift Trading shows the exact command. `trade` also refuses to assign a shift to anyone not in operators.csv.
+Format: `claim YYYY-MM-DD SHIFT` — usable by anyone listed in `data/operators.csv` (matched by email, case-insensitive; the file is re-read on every claim, so no restart is needed after adding someone) and by authorized shifters, who need not be in that file. Works from any space the bot is in; the open-shift callout in Shift Trading shows the exact command. `trade` also refuses to assign a shift to anyone who is neither in operators.csv nor an authorized shifter.
 
 Only open shifts ("Operator needed") can be claimed; an assigned shift is refused with a pointer to `trade`. The sender is added to the session space, an announcement is posted there with the updated roster, and the sender gets a confirmation.
 
