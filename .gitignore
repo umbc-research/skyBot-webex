@@ -10,6 +10,7 @@ __pycache__/
 
 # Data (keep structure but not contents)
 data/sessions.csv
+data/shift_overrides.csv
 
 # Logs
 *.log

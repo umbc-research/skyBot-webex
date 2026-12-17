@@ -250,7 +250,8 @@ Require the sender's email to be in `AUTHORIZED_SHIFTERS`. If not authorized, bo
 |---|---|
 | `check sessions` | Runs the 12:05 weather and session check on demand for tonight and the next two nights, with the usual session creation, cancellation, and Shift Calling updates |
 | `create session YYYY-MM-DD` | Manually creates a session space for today/tomorrow/day after |
-| `trade YYYY-MM-DD SHIFT new_email` | Trades a shift; updates schedule, space membership, posts announcement |
+| `trade YYYY-MM-DD SHIFT new_email` | Trades a shift for that night (shift owner, or any authorized shifter); updates the roster, space membership, posts announcement |
+| `claim YYYY-MM-DD SHIFT` | Anyone can take an open shift for themselves (see below) |
 | `cancel` | Cancels today's session (must be sent from inside the session space) |
 | `uncancel` | Uncancels a cancelled session (must be sent from inside the session space) |
 | `enable ms` | Enables midnight shift pinging in new session spaces; persists to config.csv |
@@ -281,12 +282,22 @@ Format: `trade YYYY-MM-DD SHIFT new_email`
 Valid shifts: ES1, ES2, MS1, MS2, GS1, GS2. Date must be within the next 3 days and have an existing session space.
 
 Behavior:
-1. Verifies sender owns the shift OR is an authorized shifter (mods can trade any shift).
+1. Verifies sender owns the shift OR is an authorized shifter (mods can trade any shift). Not limited to shifters otherwise.
 2. Removes old operator from the session space if they have no other shifts that day.
 3. Adds new operator to the session space.
 4. Posts announcement with @mentions inside the session space.
 5. Re-posts the full updated operator schedule in the session space.
 6. Confirms the trade in the channel where the command was sent.
+
+### `claim` command detail
+
+Format: `claim YYYY-MM-DD SHIFT` — usable by anyone listed in `data/operators.csv` (matched by email, case-insensitive; the file is re-read on every claim, so no restart is needed after adding someone). Works from any space the bot is in; the open-shift callout in Shift Trading shows the exact command. `trade` also refuses to assign a shift to anyone not in operators.csv.
+
+Only open shifts ("Operator needed") can be claimed; an assigned shift is refused with a pointer to `trade`. The sender is added to the session space, an announcement is posted there with the updated roster, and the sender gets a confirmation.
+
+### One-night overrides
+
+Trades and claims apply to that night only; the weekly schedule (`schedule.csv`) is unchanged. Overrides are stored in `data/shift_overrides.csv` (`date,shift_index,email`), survive restarts, and are dropped once the date passes. The roster, open-shift callouts, and the "Updated schedule" post all include them.
 
 ### `schedule` command detail
 

@@ -41,6 +41,7 @@ TIMESHEETS_TITLE = "TIMESHEETS DUE"
 TIMESHEETS_EVENT_ID = "timesheetsdue"  # fixed id -> idempotent recurring-series creation
 TIMESHEETS_RRULE = ["RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO"]
 SESSION_LOCK = Lock()
+SHIFT_NAMES = ['ES1', 'ES2', 'MS1', 'MS2', 'GS1', 'GS2']
 
 
 def _with_session_lock(method):
@@ -72,6 +73,11 @@ class SkyBotWebEx:
             filepath=os.path.join(WEBEX_DIR, "data/sessions.csv")
         )
         self.state.read_sessions()
+
+        # One-night shift trades/claims (the weekly schedule itself is left unchanged)
+        self.overrides_path = os.path.join(WEBEX_DIR, "data/shift_overrides.csv")
+        self.operators_path = os.path.join(WEBEX_DIR, "data/operators.csv")
+        self._load_overrides()
 
         # GO/NO-GO log path (mirrors Discord's report.txt)
         self.report_path = os.path.join(WEBEX_DIR, "report.txt")
@@ -181,6 +187,8 @@ class SkyBotWebEx:
 
         elif cmd.startswith('trade'):
             self._cmd_trade_shift(room_id, cmd, person_email, parent_id)
+        elif cmd.startswith('claim'):
+            self._cmd_claim_shift(room_id, cmd, person_email, parent_id)
 
         # Shifter-only commands
         elif cmd == 'check sessions':
@@ -260,12 +268,13 @@ class SkyBotWebEx:
             "- **details extended** - Cloud cover 18:00-05:00, then 05:00-10:00\n"
             "- **ping** - Show host running skyBot\n"
             "- **help** - This message\n"
-            "- **sessions** - Show recent session status\n\n"
+            "- **sessions** - Show recent session status\n"
+            "- **claim YYYY-MM-DD SHIFT** - Take an open shift for yourself (listed operators only, next 3 days)\n"
+            "- **trade YYYY-MM-DD SHIFT new_email** - Give your shift to someone else (shifters can trade any shift)\n\n"
             "---\n"
             "**Shifter Commands** (authorized only)\n\n"
             "- **check sessions** - Run the daily weather and session check for tonight and the next two nights\n"
             "- **create session YYYY-MM-DD** - Manually create a session space for a given date (today to day+2)\n"
-            "- **trade YYYY-MM-DD SHIFT new_email** - Trade a shift to another person\n"
             "- **cancel** - Cancel an observing session (use inside session space)\n"
             "- **uncancel** - Uncancel a previously cancelled session (use inside session space)\n"
             "- **enable ms** - Enable midnight shift pinging (winter months)\n"
@@ -696,7 +705,7 @@ class SkyBotWebEx:
     def _create_session_thread(self, day: int, wc: WeatherCompiler) -> str:
         """Create a new session space for a day."""
         obs_date = datetime.date.today() + datetime.timedelta(days=day - 1)
-        schedule = self.sr.getSchedule(obs_date.weekday())
+        schedule = self._schedule_for(obs_date)
         operator_message, operator_emails = self._build_operator_message(schedule)
         member_emails = operator_emails + [
             e for e in self.permanent_space_members if e not in operator_emails
@@ -724,7 +733,10 @@ class SkyBotWebEx:
                 if needed:
                     callout = (
                         f"⚠️ **Open shifts for {obs_date}** needing coverage: "
-                        f"{', '.join(needed)}. Please claim one here."
+                        f"{', '.join(needed)}.\n"
+                        f"To claim one, message @skyBot: `claim {obs_date} {needed[0]}` "
+                        f"(use the date and shift you want). "
+                        f"Send `@skyBot help` to see the syntax for all commands."
                     )
                     self.client.send_message(self.shift_trading_space_id, callout, markdown=callout)
             except Exception:
@@ -748,8 +760,7 @@ class SkyBotWebEx:
 
     def _post_schedule(self, space_id: str, date: datetime.date):
         """Post the current operator schedule to a session space."""
-        # getSchedule() reads the in-memory schedule (no file IO), so no chdir needed.
-        schedule = self.sr.getSchedule(date.weekday())
+        schedule = self._schedule_for(date)
         message, _ = self._build_operator_message(schedule)
         header = f"**Updated schedule for {date}:**\n{message}"
         self.client.send_message(space_id, header, markdown=header)
@@ -776,37 +787,59 @@ class SkyBotWebEx:
 
         return "\n".join(lines), emails
 
-    @_with_session_lock
-    def _cmd_trade_shift(self, room_id: str, cmd: str, person_email: str, parent_id: str = None):
-        """Handle trade YYYY-MM-DD SHIFT new_email command."""
-        if not self._check_shifter(person_email, room_id, parent_id):
-            return
-        valid_shifts = ['ES1', 'ES2', 'MS1', 'MS2', 'GS1', 'GS2']
-        parts = cmd.split()
-        if len(parts) != 4:
-            self.client.send_message(
-                room_id,
-                "Usage: trade YYYY-MM-DD SHIFT new_email (e.g. trade 2026-05-03 GS1 person@umbc.edu)",
-                parent_id=parent_id
-            )
-            return
+    def _schedule_for(self, date: datetime.date) -> list:
+        """Weekly schedule for a date with one-night trades/claims applied (a copy)."""
+        schedule = [list(shift) for shift in self.sr.getSchedule(date.weekday())]
+        for (d, i), email in self.shift_overrides.items():
+            if d == date:
+                schedule[i][1] = email
+        return schedule
 
+    def _is_operator(self, email: str) -> bool:
+        """True if the email is listed in operators.csv (re-read each time so edits apply immediately)."""
         try:
-            target_date = datetime.date.fromisoformat(parts[1])
+            with open(self.operators_path) as f:
+                for line in f.read().splitlines():
+                    parts = line.split(',')
+                    if len(parts) > 1 and parts[1].strip().lower() == email.strip().lower():
+                        return True
+        except FileNotFoundError:
+            pass
+        return False
+
+    def _load_overrides(self):
+        self.shift_overrides = {}
+        try:
+            with open(self.overrides_path) as f:
+                for line in f.read().splitlines():
+                    if line.strip():
+                        d, i, email = line.split(',')
+                        self.shift_overrides[(datetime.date.fromisoformat(d), int(i))] = email
+        except FileNotFoundError:
+            pass
+
+    def _save_overrides(self):
+        today = datetime.date.today()
+        self.shift_overrides = {k: v for k, v in self.shift_overrides.items() if k[0] >= today}
+        with open(self.overrides_path, "w") as f:
+            for (d, i), email in sorted(self.shift_overrides.items()):
+                f.write(f"{d},{i},{email}\n")
+
+    def _resolve_shift(self, room_id: str, parent_id: str, date_s: str, shift_s: str):
+        """Validate the date/shift of a trade or claim. Returns
+        (date, shift_name, shift_index, space_id), or None after replying with the error."""
+        try:
+            target_date = datetime.date.fromisoformat(date_s)
         except ValueError:
             self.client.send_message(room_id, "Invalid date format. Use YYYY-MM-DD.", parent_id=parent_id)
-            return
+            return None
 
-        shift_name = parts[2].upper()
-        new_email = parts[3].lower()
-
-        if shift_name not in valid_shifts:
+        shift_name = shift_s.upper()
+        if shift_name not in SHIFT_NAMES:
             self.client.send_message(
-                room_id,
-                f"Invalid shift. Must be one of: {', '.join(valid_shifts)}",
-                parent_id=parent_id
+                room_id, f"Invalid shift. Must be one of: {', '.join(SHIFT_NAMES)}", parent_id=parent_id
             )
-            return
+            return None
 
         today = datetime.date.today()
         day = (target_date - today).days + 1
@@ -816,50 +849,119 @@ class SkyBotWebEx:
                 f"Date must be within the next 3 days ({today} to {today + datetime.timedelta(days=2)}).",
                 parent_id=parent_id
             )
-            return
+            return None
 
-        session = self.state.get_session_for_day(day)
-        if not session['parent_id']:
+        space_id = self.state.get_session_for_day(day)['parent_id']
+        if not space_id:
             self.client.send_message(room_id, f"No session space exists for {target_date}.", parent_id=parent_id)
-            return
+            return None
 
-        space_id = session['parent_id']
-        shift_index = valid_shifts.index(shift_name)
-        schedule = self.sr.getSchedule(target_date.weekday())
-        current_email = schedule[shift_index][1].lower()
+        return target_date, shift_name, SHIFT_NAMES.index(shift_name), space_id
 
-        # Allow if sender owns the shift or is an authorized shifter
-        is_moderator = self.client.is_authorized(person_email, self.authorized_shifters)
-        if current_email != person_email.lower() and not is_moderator:
+    def _assign_shift(self, room_id, parent_id, target_date, shift_name, shift_index,
+                      space_id, old_email: str, new_email: str):
+        """Move a shift to new_email for one night (old_email '1' = open shift being claimed)."""
+        schedule = self._schedule_for(target_date)
+
+        # Remove old person if they have no other shifts that night
+        if old_email != '1':
+            remaining = sum(
+                1 for i, s in enumerate(schedule) if i != shift_index and s[1].lower() == old_email
+            )
+            if remaining == 0:
+                self.client.remove_person_from_space(space_id, old_email)
+
+        self.client.add_person_to_space(space_id, new_email)
+        self.shift_overrides[(target_date, shift_index)] = new_email
+        self._save_overrides()
+
+        new_mention = self.client.mention_person(new_email)
+        if old_email == '1':
+            announcement = f"{shift_name}: {new_mention} (claimed open shift)"
+            confirmation = f"Claimed: {shift_name} on {target_date} is now assigned to {new_email}."
+        else:
+            old_mention = self.client.mention_person(old_email)
+            announcement = f"{shift_name}: {new_mention} (traded from {old_mention})"
+            confirmation = f"Trade confirmed: {shift_name} on {target_date} transferred to {new_email}."
+        self.client.send_message(space_id, announcement, markdown=announcement)
+        self._post_schedule(space_id, target_date)
+        self.client.send_message(room_id, confirmation, parent_id=parent_id)
+
+    @_with_session_lock
+    def _cmd_trade_shift(self, room_id: str, cmd: str, person_email: str, parent_id: str = None):
+        """Handle trade YYYY-MM-DD SHIFT new_email. Allowed for the shift's owner or an authorized shifter."""
+        parts = cmd.split()
+        if len(parts) != 4:
             self.client.send_message(
                 room_id,
-                f"You are not scheduled for {shift_name} on {target_date}.",
+                "Usage: trade YYYY-MM-DD SHIFT new_email (e.g. trade 2026-05-03 GS1 person@umbc.edu)",
                 parent_id=parent_id
             )
             return
 
-        old_email = current_email
+        resolved = self._resolve_shift(room_id, parent_id, parts[1], parts[2])
+        if not resolved:
+            return
+        target_date, shift_name, shift_index, space_id = resolved
 
-        # Remove old person if they have no other shifts that day
-        remaining_shifts = sum(1 for i in range(len(valid_shifts)) if i != shift_index and schedule[i][1].lower() == old_email)
-        if remaining_shifts == 0:
-            self.client.remove_person_from_space(space_id, old_email)
+        current_email = self._schedule_for(target_date)[shift_index][1].lower()
+        is_moderator = self.client.is_authorized(person_email, self.authorized_shifters)
+        if current_email != person_email.lower() and not is_moderator:
+            if current_email == '1':
+                msg = f"{shift_name} on {target_date} is open. Claim it with: claim {target_date} {shift_name}"
+            else:
+                msg = f"You are not scheduled for {shift_name} on {target_date}."
+            self.client.send_message(room_id, msg, parent_id=parent_id)
+            return
 
-        # Add new person to session space
-        self.client.add_person_to_space(space_id, new_email)
+        new_email = parts[3].lower()
+        if not self._is_operator(new_email):
+            self.client.send_message(
+                room_id,
+                f"{new_email} is not listed in operators.csv, so they can't be assigned a shift.",
+                parent_id=parent_id
+            )
+            return
 
-        # Post announcement then updated schedule in session space
-        new_mention = self.client.mention_person(new_email)
-        old_mention = self.client.mention_person(old_email)
-        announcement = f"{shift_name}: {new_mention} (traded from {old_mention})"
-        self.client.send_message(space_id, announcement, markdown=announcement)
-        self._post_schedule(space_id, target_date)
+        self._assign_shift(
+            room_id, parent_id, target_date, shift_name, shift_index,
+            space_id, current_email, new_email
+        )
 
-        # Confirm in the channel where command was sent
-        self.client.send_message(
-            room_id,
-            f"Trade confirmed: {shift_name} on {target_date} transferred to {new_email}.",
-            parent_id=parent_id
+    @_with_session_lock
+    def _cmd_claim_shift(self, room_id: str, cmd: str, person_email: str, parent_id: str = None):
+        """Handle claim YYYY-MM-DD SHIFT - any operator in operators.csv can take an open shift."""
+        parts = cmd.split()
+        if len(parts) != 3:
+            self.client.send_message(
+                room_id, "Usage: claim YYYY-MM-DD SHIFT (e.g. claim 2026-05-03 GS1)", parent_id=parent_id
+            )
+            return
+
+        if not self._is_operator(person_email):
+            self.client.send_message(
+                room_id,
+                "Only operators listed in operators.csv can claim shifts. Ask a shifter to add you.",
+                parent_id=parent_id
+            )
+            return
+
+        resolved = self._resolve_shift(room_id, parent_id, parts[1], parts[2])
+        if not resolved:
+            return
+        target_date, shift_name, shift_index, space_id = resolved
+
+        if self._schedule_for(target_date)[shift_index][1] != '1':
+            self.client.send_message(
+                room_id,
+                f"{shift_name} on {target_date} is already assigned. Ask the current holder to trade it to you.",
+                parent_id=parent_id
+            )
+            return
+
+        self._assign_shift(
+            room_id, parent_id, target_date, shift_name, shift_index,
+            space_id, '1', person_email.lower()
         )
 
     def _calculate_observing_hours(self, clear_hours, wc, day: int) -> str:

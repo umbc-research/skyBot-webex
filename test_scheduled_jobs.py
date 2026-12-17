@@ -32,9 +32,21 @@ class FakeClient:
     def __init__(self):
         self.sent = []  # (room_id, text)
         self.existing = {}  # space title -> id
+        self.members = []  # ("add"|"remove", room_id, email)
 
     def send_message(self, room_id, text, markdown=None, files=None, parent_id=None):
         self.sent.append((room_id, text))
+
+    def add_person_to_space(self, room_id, email):
+        self.members.append(("add", room_id, email))
+        return True
+
+    def remove_person_from_space(self, room_id, email):
+        self.members.append(("remove", room_id, email))
+        return True
+
+    def is_authorized(self, email, allowed):
+        return email.lower() in allowed
 
     def find_space_by_title(self, title):
         return self.existing.get(title)
@@ -90,6 +102,8 @@ def make_bot(today, clear):
     bot.report_path = os.path.join(TMPDIR, "report.txt")
     bot.shift_calling_space_id = "OBS_SESS"
     bot.shift_trading_space_id = None
+    bot.overrides_path = os.path.join(tempfile.mkdtemp(), "shift_overrides.csv")
+    bot.shift_overrides = {}
     bot._create_session_thread = lambda day, wc: "NEWSPACE"
     bot.permanent_space_members = []
     return bot
@@ -266,6 +280,86 @@ def test_normalize_room_id():
     assert normalize_room_id(None) is None and normalize_room_id("") == ""
 
 
+def _trade_bot():
+    bot = make_bot(WED, clear=True)
+    bot.sr = types.SimpleNamespace(
+        getSchedule=lambda weekday: [("ES1", "op1@umbc.edu")] + [("X", "1")] * 5
+    )
+    bot.include_midnight_shifts = False
+    bot.authorized_shifters = ["mod@umbc.edu"]
+    bot.state.set_session_for_day(1, parent_id="SPACE1")
+    bot.operators_path = os.path.join(tempfile.mkdtemp(), "operators.csv")
+    with open(bot.operators_path, "w") as f:
+        f.write("op1,op1@umbc.edu\nnew,new@umbc.edu\nother,Other@umbc.edu\nx,x@umbc.edu\ny,y@umbc.edu\n")
+    return bot
+
+
+def test_claim_open_shift():
+    bot = _trade_bot()
+    bot.handle_message("ROOM", "claim 2026-07-08 es2", "new@umbc.edu", "m")
+    assert bot._schedule_for(WED)[1][1] == "new@umbc.edu"
+    assert ("add", "SPACE1", "new@umbc.edu") in bot.client.members
+    assert any("Claimed" in t for room, t in bot.client.sent if room == "ROOM")
+    roster = [t for room, t in bot.client.sent if room == "SPACE1" and "Updated schedule" in t]
+    assert roster and "new@umbc.edu" in roster[-1], "roster re-post must show the claim"
+
+    # A second person cannot take it; an assigned shift cannot be claimed
+    bot.client.sent.clear()
+    bot.handle_message("ROOM", "claim 2026-07-08 ES2", "other@umbc.edu", "m")
+    bot.handle_message("ROOM", "claim 2026-07-08 ES1", "other@umbc.edu", "m")
+    assert bot._schedule_for(WED)[1][1] == "new@umbc.edu" and bot._schedule_for(WED)[0][1] == "op1@umbc.edu"
+    assert sum("already assigned" in t for room, t in bot.client.sent) == 2
+
+    # Not in operators.csv -> refused, nothing changes (email match is case-insensitive for listed ones)
+    bot.client.sent.clear()
+    bot.handle_message("ROOM", "claim 2026-07-08 GS1", "stranger@umbc.edu", "m")
+    assert bot._schedule_for(WED)[4][1] == "1"
+    assert any("operators.csv" in t for room, t in bot.client.sent)
+    bot.handle_message("ROOM", "claim 2026-07-08 GS1", "OTHER@umbc.edu", "m")
+    assert bot._schedule_for(WED)[4][1] == "other@umbc.edu"
+    bot.shift_overrides.pop((WED, 4))
+    bot._save_overrides()
+
+    # Weekly schedule itself untouched; other dates unaffected
+    assert bot.sr.getSchedule(WED.weekday())[1][1] == "1"
+    assert bot._schedule_for(THU)[1][1] == "1"
+
+    # Persisted and reloaded; past dates pruned on save
+    other = _trade_bot()
+    other.overrides_path = bot.overrides_path
+    other._load_overrides()
+    assert other.shift_overrides == bot.shift_overrides
+    other.shift_overrides[(real_dt.date(2020, 1, 1), 0)] = "old@umbc.edu"
+    other._save_overrides()
+    assert all(d >= WED for d, _ in other.shift_overrides)
+
+
+def test_trade_permissions():
+    bot = _trade_bot()
+    # Stranger can't trade someone else's shift; told to claim an open one
+    bot.handle_message("ROOM", "trade 2026-07-08 ES1 x@umbc.edu", "stranger@umbc.edu", "m")
+    bot.handle_message("ROOM", "trade 2026-07-08 ES2 x@umbc.edu", "stranger@umbc.edu", "m")
+    texts = [t for room, t in bot.client.sent]
+    assert any("not scheduled" in t for t in texts) and any("claim 2026-07-08 ES2" in t for t in texts)
+    assert bot._schedule_for(WED)[0][1] == "op1@umbc.edu"
+
+    # Owner (not a shifter) can trade their own shift; old holder leaves the space
+    bot.handle_message("ROOM", "trade 2026-07-08 ES1 x@umbc.edu", "op1@umbc.edu", "m")
+    assert bot._schedule_for(WED)[0][1] == "x@umbc.edu"
+    assert ("remove", "SPACE1", "op1@umbc.edu") in bot.client.members
+    assert ("add", "SPACE1", "x@umbc.edu") in bot.client.members
+
+    # Trade target must be an operator, even for a shifter
+    bot.client.sent.clear()
+    bot.handle_message("ROOM", "trade 2026-07-08 GS1 nobody@umbc.edu", "mod@umbc.edu", "m")
+    assert bot._schedule_for(WED)[4][1] == "1"
+    assert any("not listed in operators.csv" in t for room, t in bot.client.sent)
+
+    # Shifter can assign an open shift directly
+    bot.handle_message("ROOM", "trade 2026-07-08 GS1 y@umbc.edu", "mod@umbc.edu", "m")
+    assert bot._schedule_for(WED)[4][1] == "y@umbc.edu"
+
+
 def test_schedule_change_updates_memory():
     # changeSchedule() must update self.schedule in-memory, not just the CSV on
     # disk, or a running bot keeps using the old assignment until restarted.
@@ -321,6 +415,8 @@ if __name__ == "__main__":
     test_shift_trading_failure_keeps_session_space()
     test_blocked_team_guard()
     test_normalize_room_id()
+    test_claim_open_shift()
+    test_trade_permissions()
     test_schedule_change_updates_memory()
     test_link_session_command()
     print("All scheduled-job logic checks passed")
