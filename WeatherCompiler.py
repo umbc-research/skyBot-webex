@@ -283,14 +283,12 @@ class WeatherCompiler:
         help += "`Obs Session Check` : Everyday at 15:05 if an obs session is scheduled for that night skyBot will check the cloud cover again and report if its still clear or not\n"
         help += "What does a clear observing session mean? NOAA says a 4 hour period rolling average of cloud cover from sunset to sunrise is 30%" 
         help += " or less.\n"
-        help += "`Popscope Check` : Everyday at 12:04 sends summary of if next three days are good for Popscope event and sends cloud cover details for tonight if it looks good\n\n"
 
-        help += "General Commands: `skyBot graph | details | details today | popscope | ping | help | cancel | set thread(0-3)`\n"
+        help += "General Commands: `skyBot graph | details | details today | ping | help | cancel | set thread(0-3)`\n"
         help += "`graph`: Gives graph of weather for next 48 hours\n"
         help += "`details`: Gives cloud cover for dark hours for next 3 days\n"
         help += "`details today`: Gives cloud cover for dark hours for today\n"
         help += "`details extended`: Gives cloud cover from time 18:00-05:00 and then from 05:00-10:00\n"
-        help += "`popscope`: Gives cloud cover for sunset to 2100 for next 3 days\n"
         help += "`ping`: Displays host running skyBot\n"
         help += "`help`: Gives an explanation of skyBot and its commands\n\n"
         
@@ -323,86 +321,6 @@ class WeatherCompiler:
         hour = self.sunsetTime(datetime.date.today() + datetime.timedelta(days = (day - 1))).hour
         return hour + 1 if DST_ACTIVE else hour    
     
-    def popScopeCheck(self, day = 1):
-        # Location for Baltimore, MD
-        #returns array of bolean that indicates whether cc is below 50 average for 3 hours from sunset to 21:00
-        #0 index indicates whether night is clear for good popsocpe session
-        sunset = self.sunsetTime(datetime.date.today() + datetime.timedelta(days = (day - 1))).hour  #Time to start tracking cc values
-
-        range = 21 - sunset
-        dayTrack = 0 #if doing prediction for other than tonight tracks what day index corresponds to
-        startIndex = 0 #index of start of time and cc list
-        sum = 0
-        index = 0
-        tempIndex = 0
-        goodHours = [False] * (range + 1)
-        #
-        #
-        while dayTrack < (day - 1):
-            startIndex = startIndex + 1
-            if int(self.timeList[startIndex]) == 0:
-                dayTrack += 1
-            
-        if(day == 1):
-            while(int(self.timeList[startIndex]) < sunset):
-                startIndex += 1
-        else:
-            startIndex = startIndex + sunset + 1 #jumps to sunset hours on day of prediction
-        #adds ccValue to ccAvg until end of night and adds to details string
-        while (index + 1 < range):
-            while(tempIndex < 2):
-                sum += int(self.ccList[startIndex + index + tempIndex])
-                tempIndex += 1
-            if(sum < 100):
-                if(goodHours[index]):
-                    goodHours[0] = True
-                goodHours[index + 1] = True
-                goodHours[index + 2] = True
-            sum = 0
-            tempIndex = 0
-            index += 1
-
-        #averages ccValue for night
-        return goodHours
-    
-    def popScopeForecast(self, day=3):
-        """
-        Returns string with sunset to 21:00 forecast for the given day,
-        including cloud cover (%) and temperature (°F) in Markdown format.
-        """
-        sunset = self.sunsetTime(datetime.date.today() + datetime.timedelta(days=(day - 1))).hour
-
-        dayTrack = 0
-        index = 0
-        currDate = datetime.date.today() + datetime.timedelta(days=(day - 1))
-        details = [f"{currDate.strftime('%A, %Y-%m-%d')}", "Time   | NOAA  | Temp "]
-
-        # Find starting index at sunset
-        while dayTrack < (day - 1):
-            index += 1
-            if int(self.timeList[index]) == 0:
-                dayTrack += 1
-
-        if day == 1:
-            while int(self.timeList[index]) < sunset:
-                index += 1
-        else:
-            index += sunset
-
-        # Now index is at sunset time
-        while index < len(self.timeList):
-            hour = int(self.timeList[index])
-            if hour > 21:
-                break
-
-            cc_val = self.ccList[index]
-            temp_val = f"{self.tempList[index]}°F"
-            details.append(f"{hour:02d}:00  | {cc_val:>4}% | {temp_val:>5}")
-
-            index += 1
-
-        return "```text\n" + "\n".join(details) + "\n```"
-
     
             
         

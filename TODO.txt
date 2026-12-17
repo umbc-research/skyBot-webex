@@ -82,7 +82,6 @@ SHOULD HAVE (Important but not blocking)
 -----------------------------------------
   [ ] Email notifications to observatory@umbc.edu
       (clarify at Friday meeting which events trigger: session created? cancelled? both?)
-  [ ] Popscope scheduled check - pending answer to open question
   [x] Verify @mention format works in WebEx - CONFIRMED WORKING
   [x] Fix double backtick wrapping in session_manager.py and webex_main.py
 
@@ -108,10 +107,8 @@ OPEN QUESTIONS (bring to Friday meeting)
       Currently the bot auto-cancels weekend sessions (Sat/Sun) when the daily check runs
       on Friday. If weekend sessions do happen, should this auto-cancel be removed and
       instead notify moderators to manually decide whether to create the session space?
-  [x] Popscope automated check - was commented out on Discord, never ran automatically.
-      DECISION (2026-08-20): keep it the same as Discord - job left commented out in
-      setup_scheduler(). The `popscope` on-demand command still works; only the automated
-      daily post is disabled.
+  [x] Popscope removed entirely (2026-12-17): command, daily job, space ID, and
+      WeatherCompiler methods deleted.
   [ ] Uncancel functionality - what should happen when a session is uncancelled?
       - Should the session space be unarchived if it was archived?
       - Should skyBot re-post the operator assignments and weather update?
@@ -153,11 +150,6 @@ DISCORD → WEBEX FEATURE GAP AUDIT
 
 --- SCHEDULED JOBS (automation) ---
 
-  [x] Popscope automated daily check (12:04)
-      Implemented as daily_popscope() in webex_main.py, mirroring Discord dailyPopScope
-      weekday gating. DECISION (2026-08-20): job DISABLED (add_job commented out) to match
-      Discord, where dailyPopScope was never scheduled. Method kept; uncomment to enable.
-
   [x] Day-of auto-cancellation in daily_check
       _check_session() now auto-cancels day 1 (and weekend sessions from Friday on)
       when weather is bad, posting "Cancelled" instead of "Looks bad".
@@ -171,9 +163,6 @@ DISCORD → WEBEX FEATURE GAP AUDIT
       Shift Calling space after the 15:05 re-check.
 
 --- SPACES / CHANNELS ---
-
-  [x] Popscope WebEx space
-      "PopScope" space created and WEBEX_POPSCOPE_SPACE_ID set in .env.
 
   [ ] Engineering/ops notification space
       Discord's cancelSess() posted to #engineering-chat with a

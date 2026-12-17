@@ -7,7 +7,7 @@ the Google Calendar API directly with a service account.
 
 Disabled gracefully: if GOOGLE_SERVICE_ACCOUNT_FILE / GOOGLE_CALENDAR_ID are unset
 (or the libraries aren't installed), is_enabled is False and every method is a no-op,
-so the bot runs fine without calendar credentials. Mirrors how popscope is optional.
+so the bot runs fine without calendar credentials.
 
 Setup:
   1. Create a Google Cloud service account, enable the Google Calendar API.

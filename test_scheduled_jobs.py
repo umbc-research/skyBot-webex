@@ -31,9 +31,13 @@ webex_main.datetime = types.SimpleNamespace(
 class FakeClient:
     def __init__(self):
         self.sent = []  # (room_id, text)
+        self.existing = {}  # space title -> id
 
     def send_message(self, room_id, text, markdown=None, files=None, parent_id=None):
         self.sent.append((room_id, text))
+
+    def find_space_by_title(self, title, team_id=None):
+        return self.existing.get(title)
 
     def mention_person(self, email):
         return f"<@{email}>"
@@ -67,11 +71,6 @@ class FakeWC:
     def sunsetTime(self, date):
         return real_dt.datetime(2026, 1, 1, 19, 0)
 
-    def popScopeCheck(self, day=1):
-        return [self.clear] * 4
-
-    def popScopeForecast(self, day=1):
-        return "hourly forecast"
 
 
 _current_wc = FakeWC()
@@ -89,9 +88,9 @@ def make_bot(today, clear):
     bot.session_manager = FakeSessionManager()
     bot.state = SessionStateManager(filepath=os.path.join(TMPDIR, "sessions.csv"))
     bot.report_path = os.path.join(TMPDIR, "report.txt")
-    bot.popscope_space_id = "POP"
     bot.shift_calling_space_id = "OBS_SESS"
     bot.shift_trading_space_id = None
+    bot.team_id = None
     bot._create_session_thread = lambda day, wc: "NEWSPACE"
     bot.permanent_space_members = []
     return bot
@@ -176,38 +175,26 @@ def test_obs_sess_check_status_post():
         assert f.read().strip().endswith("NO-GO")
 
 
-def test_popscope_weekday_gating():
-    def posts(today, clear=True):
-        bot = make_bot(today, clear)
-        bot.daily_popscope()
-        return [t for room, t in bot.client.sent if room == "POP"]
-
-    # Wednesday: today + tomorrow + day-after + hourly forecast (today clear)
-    p = posts(WED)
-    assert len(p) == 4 and p[-1] == "hourly forecast", p
-    assert p[0].startswith("2026-07-08") and p[1].startswith("2026-07-09") and p[2].startswith("2026-07-10")
-
-    # Friday: today only (+ hourly since clear)
-    p = posts(FRI)
-    assert len(p) == 2 and p[0].startswith("2026-07-10"), p
-
-    # Saturday: only day-after (Monday)
-    p = posts(SAT)
-    assert len(p) == 1 and p[0].startswith("2026-07-13"), p
-
-    # Sunday: tomorrow (Mon) + day-after (Tue), no hourly
-    p = posts(SUN)
-    assert len(p) == 2 and p[0].startswith("2026-07-13") and p[1].startswith("2026-07-14"), p
-
-    # Cloudy Wednesday: 3 x "Looks bad", no hourly
-    p = posts(WED, clear=False)
-    assert len(p) == 3 and all("Looks bad" in t for t in p), p
-
-    # No popscope space configured -> silently does nothing
+def test_existing_space_adopted():
+    # State has no record, but tonight's space already exists -> update it, don't create a new one
     bot = make_bot(WED, clear=True)
-    bot.popscope_space_id = None
-    bot.daily_popscope()
-    assert bot.client.sent == []
+    bot.client.existing = {"Obs Ses 2026-07-08": "EXIST1"}
+    bot._check_session(1, _current_wc)
+    assert bot.state.get_session_for_day(1)["parent_id"] == "EXIST1"
+    posted = [c[1][0] for c in bot.session_manager.calls if c[0] == "post_weather_update"]
+    assert posted == ["EXIST1"], bot.session_manager.calls
+
+    # Existing space is adopted even when the weather is bad (day 2: just "looks bad")
+    bot = make_bot(WED, clear=False)
+    bot.client.existing = {"Obs Ses 2026-07-09": "EXIST2"}
+    bot._check_session(2, _current_wc)
+    assert bot.state.get_session_for_day(2)["parent_id"] == "EXIST2"
+    assert "post_status_looks_bad" in bot.session_manager.methods()
+
+    # No existing space -> new one created as before
+    bot = make_bot(WED, clear=True)
+    bot._check_session(1, _current_wc)
+    assert bot.state.get_session_for_day(1)["parent_id"] == "NEWSPACE"
 
 
 def test_permanent_space_members_added():
@@ -217,6 +204,7 @@ def test_permanent_space_members_added():
     del bot._create_session_thread  # use the real implementation, not the stub
     bot.include_midnight_shifts = False
     bot.shift_trading_space_id = None
+    bot.team_id = None
     bot.team_id = None
     bot.sr = types.SimpleNamespace(
         getSchedule=lambda weekday: [
@@ -283,7 +271,7 @@ if __name__ == "__main__":
     test_check_session_cancel_rules()
     test_daily_check_summary()
     test_obs_sess_check_status_post()
-    test_popscope_weekday_gating()
+    test_existing_space_adopted()
     test_permanent_space_members_added()
     test_schedule_change_updates_memory()
     test_link_session_command()

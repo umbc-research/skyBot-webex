@@ -26,6 +26,10 @@ class SessionManager:
         self.client = client
         self.space_id = space_id
 
+    @classmethod
+    def space_title(cls, date: datetime.date) -> str:
+        return f"Obs Ses {date.strftime(cls.DATE_FORMAT)}"
+
     def create_session_space(
         self,
         date: datetime.date,
@@ -45,8 +49,7 @@ class SessionManager:
         Returns:
             The space ID of the new session space
         """
-        date_str = date.strftime(self.DATE_FORMAT)
-        title = f"Obs Ses {date_str}"
+        title = self.space_title(date)
 
         space_id = self.client.create_space(title, team_id=team_id)
         print(f"Created session space: {title} (ID: {space_id})")
@@ -57,12 +60,6 @@ class SessionManager:
 
         # Post operator assignments
         self.client.send_message(space_id, operator_message, markdown=operator_message)
-
-        # Ask about openscope
-        self.client.send_message(
-            space_id,
-            "Are the ES operators good with this being an openscope session where the community is invited to attend?"
-        )
 
         return space_id
 

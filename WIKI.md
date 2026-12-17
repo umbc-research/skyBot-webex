@@ -120,25 +120,6 @@ Write sessions.csv
 
 **Note:** The 15:05 check can cancel but cannot create — it only acts if a session space already exists.
 
-### daily_popscope — DISABLED (job commented out in setup_scheduler)
-
-**Not scheduled** — mirrors Discord, where `dailyPopScope` was never scheduled either.
-The `daily_popscope()` method is kept intact; to enable, uncomment its `add_job` block
-in `setup_scheduler()` (it also requires `WEBEX_POPSCOPE_SPACE_ID`). Behavior if enabled:
-
-Posts popscope (sidewalk astronomy) go/no-go to `WEBEX_POPSCOPE_SPACE_ID` at 12:04 UTC.
-**Silently skipped if that env var is not set.** Popscope events are weekday-only,
-so each day is reported only when it lands on a weekday (mirrors Discord's `dailyPopScope`):
-
-```
-Post today's go/no-go       if today is Mon-Fri
-Post tomorrow's go/no-go    if today is Mon-Thu or Sun
-Post day-after's go/no-go   if today is Mon-Wed, Sat, or Sun
-If today looks good (and is a weekday) → also post the full hourly forecast (popScopeForecast)
-```
-
-Go/no-go comes from `WeatherCompiler.popScopeCheck(day)[0]` (<50% cloud cover, sunset to 21:00).
-
 ### timesheets_reminder — Mondays 08:00 (self-gated to biweekly)
 
 Posts a **TIMESHEETS DUE** event to the Events space (and Google Calendar if enabled)
@@ -172,7 +153,7 @@ To shift the cadence, change the anchor to any due Monday.
    - Builds operator message with `<@personEmail:x@umbc.edu>` mentions.
    - Creates a new WebEx Space titled `Obs Ses YYYY-MM-DD` inside the UMBC Observatory team.
    - Adds each scheduled operator as a space member.
-   - Posts operator assignments + openscope question.
+   - Posts operator assignments.
    - Posts initial weather forecast (`ccForecast`).
    - Posts shift roster to `WEBEX_SHIFT_TRADING_SPACE_ID`.
    - If any shift is unassigned, posts an "Open shifts needing coverage" callout to the
@@ -187,6 +168,8 @@ Command: `create session YYYY-MM-DD` (shifters only).
 
 ### Daily update (existing session)
 On subsequent `daily_check` runs: if a space already exists and is not cancelled, posts updated weather + GO/Looks bad status inside the space.
+
+If a space titled `Obs Ses YYYY-MM-DD` already exists in the team but isn't recorded in `sessions.csv`, the check adopts it (records its ID) and posts the update there instead of creating a duplicate. `create session` does the same.
 
 ### Evening update
 `obs_sess_check` at 15:05 re-checks tonight only and posts an updated forecast + observing hours or cancels.
@@ -253,7 +236,6 @@ Y2lzY29zcGFyazov...,2026-06-29,1,0   ← day 1 (today)
 | `details` | Posts cloud cover table (18:00–05:00) for next 3 nights |
 | `details today` | Same but only tonight |
 | `details extended` | Cloud cover 18:00–10:00 (includes morning hours) |
-| `popscope` | Posts sunset–21:00 cloud cover for next 3 nights |
 | `sessions` | Lists session status (GO/Cancelled/Pending/None) for today + next 3 days |
 
 All general commands work from any space the bot is in.
@@ -344,7 +326,6 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | `WEBEX_OBSERVING_SPACE_ID` | Main space where operators send commands to the bot |
 | `WEBEX_SHIFT_CALLING_SPACE_ID` | "Shift Calling" space: daily check summaries and evening check status posts |
 | `WEBEX_SHIFT_TRADING_SPACE_ID` | Space where shift rosters are posted when a session space is created |
-| `WEBEX_POPSCOPE_SPACE_ID` | Space for daily popscope go/no-go posts (optional; popscope job is skipped if unset) |
 | `WEBEX_EVENTS_SPACE_ID` | "Events" space for observatory event cards (open house, tours, timesheets); cards skipped if unset |
 | `GOOGLE_SERVICE_ACCOUNT_FILE` | Path to the Google service-account JSON key (optional; calendar writes no-op if unset) |
 | `GOOGLE_CALENDAR_ID` | Calendar to write events to (e.g. `observatory@umbc.edu`); required alongside the key for calendar writes |
@@ -408,8 +389,6 @@ Instantiated fresh per use (`wc = WeatherCompiler()`) — each instantiation fet
 Key methods:
 - `ccAverage(day)` — Returns a boolean array. Index 0 = True if there is a ≥4-consecutive-hour clear block (cloud cover <30%) from sunset to sunrise. Used to decide GO/no-GO.
 - `ccForecast(day, extended)` — Returns a formatted markdown code block table of cloud cover by hour (NOAA + ClearOutside + temperature). `extended=True` adds 05:00–10:00 morning hours.
-- `popScopeCheck(day)` — Like ccAverage but for the sunset-to-21:00 window at <50% threshold.
-- `popScopeForecast(day)` — Formatted table for sunset to 21:00.
 - `sunriseTime(date)` / `sunsetTime(date)` — Returns datetime. Used for observing window calculations.
 - `getSunrise(day)` / `getSunset(day)` — Returns hour int, DST-adjusted.
 
@@ -512,7 +491,6 @@ The following features exist in the Discord bot (`main.py`) but are not yet impl
 
 | Feature | Status |
 |---|---|
-| Popscope automated daily check (12:04) | **Implemented** — `daily_popscope()` posts to the PopScope space (WEBEX_POPSCOPE_SPACE_ID) |
 | Day-of auto-cancellation in daily_check | **Implemented** — day 1 bad weather now cancels, not just "Looks bad" |
 | Weekend/Friday auto-cancellation | **Implemented** — matches Discord; remove if meeting decides weekend sessions happen |
 | Google Calendar — observatory events (open house/tours/timesheets) | **Implemented** — `event add` + biweekly timesheets via `events_manager.py`/`gcal_client.py`; live once `GOOGLE_*` env vars set |

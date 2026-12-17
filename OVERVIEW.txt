@@ -48,7 +48,7 @@ SHARED MODULES (copied from parent Discord bot)
 WeatherCompiler.py
   Fetches and parses weather forecast data from NOAA/Clear Outside.
   Key methods: ccAverage() (cloud cover average), ccForecast() (formatted forecast),
-  popScopeForecast() (public outreach event forecast), sunsetTime().
+  sunsetTime().
 
 ScheduleReader.py
   Reads data/schedule.csv and data/operators.csv to get operator assignments
@@ -88,7 +88,6 @@ CONFIGURATION
     WEBEX_BOT_TOKEN              - Bot authentication token
     WEBEX_SHIFT_CALLING_SPACE_ID - "Shift Calling" space for daily check announcements
     WEBEX_SHIFT_TRADING_SPACE_ID - Space for shift rosters and trading
-    WEBEX_POPSCOPE_SPACE_ID      - "PopScope" space for daily popscope go/no-go
     WEBHOOK_URL                  - Public HTTPS URL WebEx sends events to
     AUTHORIZED_SHIFTERS          - Emails allowed to use privileged commands
     SCHEDULE_COORDINATOR_EMAIL   - Pinged on session uncancel
@@ -108,10 +107,6 @@ SCHEDULER
 ---------
 Three automated jobs run via APScheduler (set up in webex_main.py):
 
-  12:04 UTC daily - daily_popscope()
-    Posts popscope go/no-go for upcoming weekdays to the PopScope space.
-    Skipped if WEBEX_POPSCOPE_SPACE_ID is not set.
-
   12:05 UTC daily - daily_check()
     Checks weather for tonight and the next two nights, creates session spaces
     for clear nights, posts status summary to the Shift Calling space.
@@ -122,3 +117,6 @@ Three automated jobs run via APScheduler (set up in webex_main.py):
     Re-checks weather for tonight. Posts updated forecast to session space.
     Can cancel a session if weather has worsened; cannot create new sessions.
     Posts GO/Cancelled result to the Shift Calling space.
+
+  08:00 Mondays - timesheets_reminder()
+    Posts the biweekly TIMESHEETS DUE card to the Events space (every other Monday).

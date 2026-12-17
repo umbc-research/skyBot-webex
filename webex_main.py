@@ -90,7 +90,6 @@ class SkyBotWebEx:
         self.observing_space_id = os.getenv("WEBEX_OBSERVING_SPACE_ID")
         self.shift_calling_space_id = os.getenv("WEBEX_SHIFT_CALLING_SPACE_ID")
         self.shift_trading_space_id = os.getenv("WEBEX_SHIFT_TRADING_SPACE_ID")
-        self.popscope_space_id = os.getenv("WEBEX_POPSCOPE_SPACE_ID")
         self.events_space_id = os.getenv("WEBEX_EVENTS_SPACE_ID")
 
         # Google Calendar + Events board (both optional; no-op if unconfigured)
@@ -182,8 +181,6 @@ class SkyBotWebEx:
             self._cmd_details(room_id, extended=True, parent_id=parent_id)
         elif cmd == 'details today':
             self._cmd_details_today(room_id, parent_id)
-        elif cmd == 'popscope':
-            self._cmd_popscope(room_id, parent_id)
         elif cmd == 'sessions':
             self._cmd_sessions(room_id, parent_id)
 
@@ -258,8 +255,7 @@ class SkyBotWebEx:
             "- **Daily Checks**: Every day at 12:05, skyBot checks the average cloud cover for the next three nights. "
             "It sends a summary and creates observing session threads if the night is clear.\n"
             "- **Obs Session Check**: Every day at 15:05, if an obs session is scheduled, skyBot rechecks cloud cover "
-            "and reports if it's still clear.\n"
-            "- **Popscope Check**: Every day at 12:04, sends summary of whether the next three days are good for a Popscope event.\n\n"
+            "and reports if it's still clear.\n\n"
             "A clear night = NOAA says a 4-hour rolling average of cloud cover (sunset to sunrise) is 30% or less.\n\n"
             "---\n"
             "**General Commands** (anyone)\n\n"
@@ -267,7 +263,6 @@ class SkyBotWebEx:
             "- **details** - Cloud cover for dark hours, next 3 days\n"
             "- **details today** - Cloud cover for dark hours, today only\n"
             "- **details extended** - Cloud cover 18:00-05:00, then 05:00-10:00\n"
-            "- **popscope** - Cloud cover sunset to 21:00, next 3 days\n"
             "- **ping** - Show host running skyBot\n"
             "- **help** - This message\n"
             "- **sessions** - Show recent session status\n\n"
@@ -304,13 +299,6 @@ class SkyBotWebEx:
         wc = WeatherCompiler()
         details = wc.ccForecast(1, False)
         self.client.send_message(room_id, details, details, parent_id=parent_id)
-
-    def _cmd_popscope(self, room_id: str, parent_id: str = None):
-        """Handle popscope command."""
-        wc = WeatherCompiler()
-        for day in [1, 2, 3]:
-            details = wc.popScopeForecast(day)
-            self.client.send_message(room_id, details, details, parent_id=parent_id)
 
     def _cmd_sessions(self, room_id: str, parent_id: str = None):
         """Handle sessions command - list recent sessions."""
@@ -365,7 +353,8 @@ class SkyBotWebEx:
             return
 
         session = self.state.get_session_for_day(day)
-        if session['parent_id']:
+        if session['parent_id'] or self._adopt_existing_space(day):
+            self.state.write_sessions()
             self.client.send_message(
                 room_id,
                 f"A session space already exists for {target_date}.",
@@ -622,40 +611,6 @@ class SkyBotWebEx:
         self.state.write_sessions()
         print("Obs session check complete")
 
-    def daily_popscope(self):
-        """
-        Popscope check - runs at 12:04.
-        Posts go/no-go for upcoming popscope days (weekdays only, sunset to 21:00).
-        """
-        if not self.popscope_space_id:
-            return
-        print("Running popscope check...")
-        wc = WeatherCompiler()
-        today = datetime.date.today()
-        wd = today.weekday()
-        today_clear = wc.popScopeCheck(1)[0]
-
-        # Which day offsets to report on which weekdays (mirrors Discord dailyPopScope:
-        # only report days that land on a weekday, Mon=0 ... Sun=6)
-        post_today = wd < 5
-        post_tomorrow = wd < 4 or wd == 6
-        post_day_after = wd < 3 or wd > 4
-
-        for day, should_post in [(1, post_today), (2, post_tomorrow), (3, post_day_after)]:
-            if not should_post:
-                continue
-            clear = today_clear if day == 1 else wc.popScopeCheck(day)[0]
-            date_str = (today + datetime.timedelta(days=day - 1)).strftime('%Y-%m-%d')
-            verdict = "Looks good" if clear else "Looks bad"
-            self.client.send_message(self.popscope_space_id, f"{date_str}: {verdict}")
-
-        # If today looks good, post the full hourly forecast
-        if post_today and today_clear:
-            forecast = wc.popScopeForecast(1)
-            self.client.send_message(self.popscope_space_id, forecast, forecast)
-
-        print("Popscope check complete")
-
     def ensure_timesheets_series(self):
         """Create the recurring 'TIMESHEETS DUE' calendar event (every other Monday
         08:00) once, if calendar is enabled. Idempotent via a fixed event id, so it's
@@ -700,6 +655,9 @@ class SkyBotWebEx:
         )
 
         if session['parent_id'] is None:
+            session['parent_id'] = self._adopt_existing_space(day)
+
+        if session['parent_id'] is None:
             # No thread exists yet
             if clear_hours[0] and not session['is_cancelled']:
                 # Weather is good - create session thread
@@ -729,6 +687,17 @@ class SkyBotWebEx:
                 else:
                     self.session_manager.post_status_looks_bad(session['parent_id'])
                     self.state.set_session_for_day(day, is_clear=False)
+
+    def _adopt_existing_space(self, day: int):
+        """If a space for that night already exists but isn't tracked in state, record
+        and return it so updates go there instead of creating a duplicate."""
+        obs_date = datetime.date.today() + datetime.timedelta(days=day - 1)
+        space_id = self.client.find_space_by_title(
+            SessionManager.space_title(obs_date), team_id=self.team_id
+        )
+        if space_id:
+            self.state.set_session_for_day(day, parent_id=space_id)
+        return space_id
 
     def _create_session_thread(self, day: int, wc: WeatherCompiler) -> str:
         """Create a new session space for a day."""
@@ -942,15 +911,6 @@ def setup_scheduler(bot: SkyBotWebEx) -> BackgroundScheduler:
         id='obs_sess_check',
         name='Evening Session Check'
     )
-
-    # Popscope check at 12:04 UTC - DISABLED to match Discord (dailyPopScope was never
-    # scheduled there either). daily_popscope() is kept; uncomment to enable.
-    # scheduler.add_job(
-    #     bot.daily_popscope,
-    #     CronTrigger(hour=12, minute=4),
-    #     id='daily_popscope',
-    #     name='Daily Popscope Check'
-    # )
 
     # Timesheets Due reminder: every Monday 08:00; the job self-gates to biweekly
     scheduler.add_job(

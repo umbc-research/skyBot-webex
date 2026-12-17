@@ -132,6 +132,14 @@ class WebExClient:
         """List all spaces the bot is in."""
         return list(self.api.rooms.list())
 
+    def find_space_by_title(self, title: str, team_id: str = None) -> Optional[str]:
+        """Return the ID of the space with this exact title, or None."""
+        kwargs = {"teamId": team_id} if team_id else {}
+        for room in self.api.rooms.list(**kwargs):
+            if room.title == title:
+                return room.id
+        return None
+
     def delete_space(self, room_id: str):
         """Delete a space by ID."""
         self.api.rooms.delete(room_id)
