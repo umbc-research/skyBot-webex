@@ -113,9 +113,10 @@ Three automated jobs run via APScheduler (set up in webex_main.py):
     Skipped if WEBEX_POPSCOPE_SPACE_ID is not set.
 
   12:05 UTC daily - daily_check()
-    Shifts session state, checks weather for next 3 days, creates session spaces
+    Checks weather for tonight and the next two nights, creates session spaces
     for clear nights, posts status summary to the Shift Calling space.
     Auto-cancels day-of sessions (and weekend sessions from Friday on) on bad weather.
+    Authorized shifters can run the same check with `check sessions` in WebEx.
 
   15:05 UTC daily - obs_sess_check()
     Re-checks weather for tonight. Posts updated forecast to session space.

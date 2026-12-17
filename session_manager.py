@@ -107,53 +107,41 @@ class SessionStateManager:
 
     def __init__(self, filepath: str = "data/sessions.csv"):
         self.filepath = filepath
-        # State for next 4 days (indices 0-3)
-        self.session_parent_ids: List[Optional[str]] = [None, None, None, None]
-        self.clear_night_list: List[bool] = [False, False, False, False]
-        self.cancelled_night_list: List[bool] = [False, False, False, False]
+        self.sessions_by_date = {}
 
     def write_sessions(self):
         """Write current session states to sessions.csv"""
+        today = datetime.date.today()
+        tracked_dates = [today + datetime.timedelta(days=i) for i in range(4)]
+        self.sessions_by_date = {
+            date: self.sessions_by_date[date]
+            for date in tracked_dates if date in self.sessions_by_date
+        }
         with open(self.filepath, "w") as f:
-            for i in range(4):
-                parent_id = self.session_parent_ids[i] or ''
-                date = (datetime.date.today() + datetime.timedelta(days=i)).strftime('%Y-%m-%d')
-                is_clear = '1' if self.clear_night_list[i] else '0'
-                is_cancelled = '1' if self.cancelled_night_list[i] else '0'
+            for date in tracked_dates:
+                session = self.sessions_by_date.get(date, {})
+                parent_id = session.get('parent_id') or ''
+                is_clear = '1' if session.get('is_clear') else '0'
+                is_cancelled = '1' if session.get('is_cancelled') else '0'
                 f.write(f"{parent_id},{date},{is_clear},{is_cancelled}\n")
 
     def read_sessions(self):
         """Read session states from sessions.csv"""
         try:
             with open(self.filepath, "r") as f:
-                lines = f.read().splitlines()
-                for i, line in enumerate(lines[:4]):
-                    parts = line.split(',')
-                    self.session_parent_ids[i] = parts[0] if parts[0] else None
-                    # Date is informational, recalculated on load
-                    self.clear_night_list[i] = parts[2] == '1'
-                    self.cancelled_night_list[i] = parts[3] == '1'
+                self.sessions_by_date = {}
+                for line in f.read().splitlines():
+                    if not line.strip():
+                        continue
+                    parent_id, date, is_clear, is_cancelled = line.split(',')
+                    self.sessions_by_date[datetime.date.fromisoformat(date)] = {
+                        'parent_id': parent_id or None,
+                        'is_clear': is_clear == '1',
+                        'is_cancelled': is_cancelled == '1',
+                    }
         except FileNotFoundError:
             # Initialize with empty state
             self.write_sessions()
-
-    def shift_sessions(self):
-        """Shift session data at start of new day (called by dailyCheck)."""
-        # Shift everything left (day 0 falls off, day 3 becomes empty)
-        self.session_parent_ids[0] = self.session_parent_ids[1]
-        self.session_parent_ids[1] = self.session_parent_ids[2]
-        self.session_parent_ids[2] = self.session_parent_ids[3]
-        self.session_parent_ids[3] = None
-
-        self.clear_night_list[0] = self.clear_night_list[1]
-        self.clear_night_list[1] = self.clear_night_list[2]
-        self.clear_night_list[2] = self.clear_night_list[3]
-        self.clear_night_list[3] = False
-
-        self.cancelled_night_list[0] = self.cancelled_night_list[1]
-        self.cancelled_night_list[1] = self.cancelled_night_list[2]
-        self.cancelled_night_list[2] = self.cancelled_night_list[3]
-        self.cancelled_night_list[3] = False
 
     def get_session_for_day(self, day: int) -> Dict:
         """
@@ -165,12 +153,13 @@ class SessionStateManager:
         Returns:
             Dict with parent_id, is_clear, is_cancelled
         """
-        idx = day - 1
+        date = datetime.date.today() + datetime.timedelta(days=day - 1)
+        session = self.sessions_by_date.get(date, {})
         return {
-            'parent_id': self.session_parent_ids[idx],
-            'is_clear': self.clear_night_list[idx],
-            'is_cancelled': self.cancelled_night_list[idx],
-            'date': datetime.date.today() + datetime.timedelta(days=idx)
+            'parent_id': session.get('parent_id'),
+            'is_clear': session.get('is_clear', False),
+            'is_cancelled': session.get('is_cancelled', False),
+            'date': date,
         }
 
     def set_session_for_day(
@@ -181,17 +170,18 @@ class SessionStateManager:
         is_cancelled: bool = None
     ):
         """Update session info for a specific day."""
-        idx = day - 1
+        date = datetime.date.today() + datetime.timedelta(days=day - 1)
+        session = self.sessions_by_date.setdefault(date, {})
         if parent_id is not None:
-            self.session_parent_ids[idx] = parent_id
+            session['parent_id'] = parent_id
         if is_clear is not None:
-            self.clear_night_list[idx] = is_clear
+            session['is_clear'] = is_clear
         if is_cancelled is not None:
-            self.cancelled_night_list[idx] = is_cancelled
+            session['is_cancelled'] = is_cancelled
 
     def find_day_by_parent_id(self, parent_id: str) -> Optional[int]:
         """Find which day a parent_id belongs to (returns 1-4 or None)."""
-        for i, pid in enumerate(self.session_parent_ids):
-            if pid == parent_id:
-                return i + 1
+        for day in range(1, 5):
+            if self.get_session_for_day(day)['parent_id'] == parent_id:
+                return day
         return None

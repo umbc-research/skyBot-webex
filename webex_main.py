@@ -8,7 +8,8 @@ import os
 import sys
 import socket
 import datetime
-from threading import Thread
+from functools import wraps
+from threading import Lock
 
 import dotenv
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -38,6 +39,17 @@ TIMESHEETS_ANCHOR = datetime.date(2026, 8, 24)
 TIMESHEETS_TITLE = "TIMESHEETS DUE"
 TIMESHEETS_EVENT_ID = "timesheetsdue"  # fixed id -> idempotent recurring-series creation
 TIMESHEETS_RRULE = ["RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO"]
+SESSION_LOCK = Lock()
+
+
+def _with_session_lock(method):
+    """Serialize session changes from the scheduler and WebEx requests."""
+    @wraps(method)
+    def locked(*args, **kwargs):
+        with SESSION_LOCK:
+            return method(*args, **kwargs)
+
+    return locked
 
 
 class SkyBotWebEx:
@@ -178,6 +190,11 @@ class SkyBotWebEx:
             self._cmd_trade_shift(room_id, cmd, person_email, parent_id)
 
         # Shifter-only commands
+        elif cmd == 'check sessions':
+            if self._check_shifter(person_email, room_id, parent_id):
+                self.daily_check()
+                if room_id != self.shift_calling_space_id or parent_id:
+                    self.client.send_message(room_id, "Daily checks complete", parent_id=parent_id)
         elif cmd.startswith('create session'):
             if self._check_shifter(person_email, room_id, parent_id):
                 self._cmd_create_session(room_id, cmd, parent_id)
@@ -243,6 +260,7 @@ class SkyBotWebEx:
             "- **sessions** - Show recent session status\n\n"
             "---\n"
             "**Shifter Commands** (authorized only)\n\n"
+            "- **check sessions** - Run the daily weather and session check for tonight and the next two nights\n"
             "- **create session YYYY-MM-DD** - Manually create a session space for a given date (today to day+2)\n"
             "- **trade YYYY-MM-DD SHIFT new_email** - Trade a shift to another person\n"
             "- **cancel** - Cancel an observing session (use inside session space)\n"
@@ -300,6 +318,7 @@ class SkyBotWebEx:
 
         self.client.send_message(room_id, "\n".join(lines), parent_id=parent_id)
 
+    @_with_session_lock
     def _cmd_create_session(self, room_id: str, cmd: str, parent_id: str = None):
         """Handle create session YYYY-MM-DD command."""
         parts = cmd.split()
@@ -347,6 +366,7 @@ class SkyBotWebEx:
         self.state.write_sessions()
         self.client.send_message(room_id, f"Session space created for {target_date}.", parent_id=parent_id)
 
+    @_with_session_lock
     def _cmd_cancel(self, room_id: str, parent_id: str = None):
         """Handle cancel command."""
         day = self.state.find_day_by_parent_id(room_id)
@@ -371,6 +391,7 @@ class SkyBotWebEx:
         self.session_manager.post_status_cancelled(session['parent_id'])
         self.client.send_message(room_id, "Session has been cancelled.")
 
+    @_with_session_lock
     def _cmd_uncancel(self, room_id: str, parent_id: str = None):
         """Handle uncancel command."""
         day = self.state.find_day_by_parent_id(room_id)
@@ -422,6 +443,7 @@ class SkyBotWebEx:
             parent_id=parent_id
         )
 
+    @_with_session_lock
     def _cmd_schedule(self, room_id: str, cmd: str, parent_id: str = None):
         """Handle schedule command."""
         original_dir = os.getcwd()
@@ -430,6 +452,7 @@ class SkyBotWebEx:
         os.chdir(original_dir)
         self.client.send_message(room_id, result, parent_id=parent_id)
 
+    @_with_session_lock
     def _cmd_link_session(self, room_id: str, cmd: str, parent_id: str = None):
         """Handle link session YYYY-MM-DD SPACE_ID command - recovery for out-of-sync sessions.csv."""
         parts = cmd.split()
@@ -499,6 +522,7 @@ class SkyBotWebEx:
 
     # === Scheduled Tasks ===
 
+    @_with_session_lock
     def daily_check(self):
         """
         Daily weather check - runs at 12:05 UTC.
@@ -506,9 +530,6 @@ class SkyBotWebEx:
         """
         print("Running daily check...")
         wc = WeatherCompiler()
-
-        # Shift sessions (day 0 becomes yesterday, etc.)
-        self.state.shift_sessions()
 
         # Check each of the next 3 days
         for day in [1, 2, 3]:
@@ -532,6 +553,7 @@ class SkyBotWebEx:
 
         print("Daily check complete")
 
+    @_with_session_lock
     def obs_sess_check(self):
         """
         Evening session check - runs at 15:05 UTC.
@@ -763,6 +785,7 @@ class SkyBotWebEx:
 
         return "\n".join(lines), emails
 
+    @_with_session_lock
     def _cmd_trade_shift(self, room_id: str, cmd: str, person_email: str, parent_id: str = None):
         """Handle trade YYYY-MM-DD SHIFT new_email command."""
         if not self._check_shifter(person_email, room_id, parent_id):

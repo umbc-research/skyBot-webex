@@ -80,10 +80,11 @@ All jobs run via APScheduler `BackgroundScheduler` with `CronTrigger`. Times are
 
 ### daily_check — 12:05 UTC every day
 
-1. Calls `state.shift_sessions()` — slides the 4-slot state window left (yesterday falls off, slot 4 becomes empty).
-2. For each of days 1, 2, 3: calls `_check_session(day, wc)`.
-3. Writes updated state to `sessions.csv`.
-4. Posts a 3-line GO/Looks bad/Cancelled summary to the Shift Calling space (`WEBEX_SHIFT_CALLING_SPACE_ID`).
+1. Fetches the latest forecast and calls `_check_session(day, wc)` for tonight and the next two nights.
+2. Writes updated state to `sessions.csv` using each session's date.
+3. Posts a 3-line GO/Looks bad/Cancelled summary to the Shift Calling space (`WEBEX_SHIFT_CALLING_SPACE_ID`).
+
+An authorized shifter can run the same check on demand with `@skyBot check sessions`.
 
 **`_check_session(day, wc)` logic:**
 ```
@@ -231,14 +232,12 @@ Y2lzY29zcGFyazov...,2026-06-29,1,0   ← day 1 (today)
 ```
 
 **`SessionStateManager` internals:**
-- Three parallel lists of length 4: `session_parent_ids`, `clear_night_list`, `cancelled_night_list`.
-- Index 0 = day 1 (tonight), index 1 = day 2, etc.
-- `shift_sessions()`: slides everything left by 1, clears index 3. Called at the start of each `daily_check`.
+- Session records are keyed by date. Saving retains tonight and the next three nights.
 - `get_session_for_day(day)`: returns dict with `parent_id`, `is_clear`, `is_cancelled`, `date`. `day` is 1-indexed.
 - `set_session_for_day(day, ...)`: updates only the fields explicitly passed (None = no change).
 - `find_day_by_parent_id(space_id)`: returns 1–4 or None. Used by cancel/uncancel to identify which day's session a command came from.
 
-**On startup:** `read_sessions()` loads `sessions.csv`. If the file is missing, creates it with all-empty state.
+**On startup:** `read_sessions()` uses the date on each row to load `sessions.csv`. If the file is missing, it creates it with all-empty state.
 
 ---
 
@@ -267,6 +266,7 @@ Require the sender's email to be in `AUTHORIZED_SHIFTERS`. If not authorized, bo
 
 | Command | What it does |
 |---|---|
+| `check sessions` | Runs the 12:05 weather and session check on demand for tonight and the next two nights, with the usual session creation, cancellation, and Shift Calling updates |
 | `create session YYYY-MM-DD` | Manually creates a session space for today/tomorrow/day after |
 | `trade YYYY-MM-DD SHIFT new_email` | Trades a shift; updates schedule, space membership, posts announcement |
 | `cancel` | Cancels today's session (must be sent from inside the session space) |
