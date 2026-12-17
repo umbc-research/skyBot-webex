@@ -409,6 +409,44 @@ def test_shift_log():
     assert es2["operator"] == "new@umbc.edu" and es2["outcome"] == "staffed" and es2["missed"] == "0"
 
 
+def test_command_logging_and_details():
+    import contextlib
+    import io
+
+    bot = make_bot(WED, clear=True)
+    bot.authorized_shifters = []
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        bot.handle_message("ROOM1", "skyBot details", "me@umbc.edu", "m")
+    lines = [l for l in out.getvalue().splitlines() if l.startswith("skybot")]
+    assert lines == [
+        "skybot details called from space ROOM1 by user me@umbc.edu",
+        "skybot details delivered to space ROOM1 by user me@umbc.edu",
+    ], lines
+    assert len(bot.client.sent) == 1, "details should be one message, not three"
+    assert bot.client.sent[0][1].count("forecast") == 3
+
+    # Unknown command: logged as not recognized, nothing sent
+    bot = make_bot(WED, clear=True)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        bot.handle_message("ROOM1", "what is this", "me@umbc.edu", "m")
+    assert "not recognized" in out.getvalue() and bot.client.sent == []
+
+    # Handler error: logged as FAILED, still raised to the caller
+    bot = make_bot(WED, clear=True)
+    bot.client.send_message = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            bot.handle_message("ROOM1", "ping", "me@umbc.edu", "m")
+        raise AssertionError("expected RuntimeError")
+    except RuntimeError:
+        pass
+    assert "skybot ping FAILED in space ROOM1" in out.getvalue()
+    assert "delivered" not in out.getvalue()
+
+
 def test_schedule_change_updates_memory():
     # changeSchedule() must update self.schedule in-memory, not just the CSV on
     # disk, or a running bot keeps using the old assignment until restarted.
@@ -467,6 +505,7 @@ if __name__ == "__main__":
     test_claim_open_shift()
     test_trade_permissions()
     test_shift_log()
+    test_command_logging_and_details()
     test_schedule_change_updates_memory()
     test_link_session_command()
     print("All scheduled-job logic checks passed")

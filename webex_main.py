@@ -172,6 +172,20 @@ class SkyBotWebEx:
         elif cmd == 'skybot':
             cmd = 'help'
 
+        label = f"skybot {cmd}"
+        print(f"{label} called from space {room_id} by user {person_email}")
+        try:
+            handled = self._dispatch(cmd, room_id, person_email, parent_id)
+        except Exception:
+            print(f"{label} FAILED in space {room_id} for user {person_email}")
+            raise
+        if handled:
+            print(f"{label} delivered to space {room_id} by user {person_email}")
+        else:
+            print(f"{label} not recognized in space {room_id} from user {person_email}; no reply sent")
+
+    def _dispatch(self, cmd: str, room_id: str, person_email: str, parent_id: str = None) -> bool:
+        """Run the matching command handler. Returns False if the command isn't recognized."""
         # Basic commands (anyone can use)
         if cmd == 'ping':
             self._cmd_ping(room_id, parent_id)
@@ -221,6 +235,9 @@ class SkyBotWebEx:
         elif cmd.startswith('event'):
             if self._check_shifter(person_email, room_id, parent_id):
                 self._cmd_event(room_id, cmd, parent_id)
+        else:
+            return False
+        return True
 
     def _check_shifter(self, email: str, room_id: str, parent_id: str = None) -> bool:
         """Check if user is authorized and send error if not."""
@@ -297,9 +314,8 @@ class SkyBotWebEx:
     def _cmd_details(self, room_id: str, extended: bool = False, parent_id: str = None):
         """Handle details command."""
         wc = WeatherCompiler()
-        for day in [1, 2, 3]:
-            details = wc.ccForecast(day, extended)
-            self.client.send_message(room_id, details, details, parent_id=parent_id)
+        details = "\n\n".join(wc.ccForecast(day, extended) for day in [1, 2, 3])
+        self.client.send_message(room_id, details, details, parent_id=parent_id)
 
     def _cmd_details_today(self, room_id: str, parent_id: str = None):
         """Handle details today command."""

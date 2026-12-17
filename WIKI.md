@@ -233,7 +233,7 @@ Y2lzY29zcGFyazov...,2026-06-29,1,0   ← day 1 (today)
 | `ping` | Replies with the hostname running the bot |
 | `help` | Posts full command reference (markdown formatted) |
 | `graph` | Sends the NOAA 48-hour weather forecast image |
-| `details` | Posts cloud cover table (18:00–05:00) for next 3 nights |
+| `details` | Posts cloud cover tables (18:00–05:00) for the next 3 nights as one message |
 | `details today` | Same but only tonight |
 | `details extended` | Cloud cover 18:00–10:00 (includes morning hours) |
 | `sessions` | Lists session status (GO/Cancelled/Pending/None) for today + next 3 days |
@@ -466,6 +466,7 @@ Check in order:
 2. Is the `WEBHOOK_URL` reachable from the internet? Test by hitting `{WEBHOOK_URL}/health`.
 3. Is the webhook registered? The bot prints the webhook ID on startup. If missing, check for a `WEBHOOK_URL not set` warning.
 4. Is the bot a member of the space where messages are being sent?
+5. Every command is logged: `skybot <cmd> called from space <ID> by user <email>`, then `... delivered ...` when the handler finishes, or `... FAILED ...` (with a traceback) / `... not recognized ...`. Follow it with `sudo journalctl -u skybot -f`. A `called` line with no matching `delivered` line means the command didn't complete.
 
 ### Session space was created manually (outside the bot)
 
