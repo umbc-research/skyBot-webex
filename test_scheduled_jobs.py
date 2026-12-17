@@ -454,6 +454,7 @@ def test_help_messages():
     general, shifters = (t for room, t in bot.client.sent)
 
     assert "drive.google.com/file/d/1G1tbS53TBHvr76NuH4n1vADuXVu-dCDg" in general, "handbook link"
+    assert "https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md" in general, "wiki link"
     for cmd in ("`details`", "`graph`", "`sessions`", "`roster`", "`claim ", "`trade ", "`ping`", "`help shifters`"):
         assert cmd in general, cmd
     assert "check sessions" not in general and "link session" not in general, "shifter commands stay out of the general help"

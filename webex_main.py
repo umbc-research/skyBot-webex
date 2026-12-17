@@ -334,7 +334,8 @@ class SkyBotWebEx:
                 "**Other**\n"
                 "- `ping` - Check that skyBot is awake\n"
                 "- `help` - Show this message\n"
-                "- `help shifters` - Commands for authorized shifters\n"
+                "- `help shifters` - Commands for authorized shifters\n\n"
+                "Full documentation: https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md\n"
             )
         self.client.send_message(room_id, help_md, markdown=help_md, parent_id=parent_id)
 
