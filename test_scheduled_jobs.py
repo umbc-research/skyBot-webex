@@ -105,7 +105,7 @@ def make_bot(today, clear):
     bot.overrides_path = os.path.join(tempfile.mkdtemp(), "shift_overrides.csv")
     bot.shift_overrides = {}
     bot.shift_log_path = os.path.join(tempfile.mkdtemp(), "shift_log.csv")
-    bot.include_midnight_shifts = False
+    bot.ms_mode = "off"
     bot.sr = types.SimpleNamespace(getSchedule=lambda weekday: [("ES1", "op1@umbc.edu")] + [("X", "1")] * 5)
     bot._create_session_thread = lambda day, wc: "NEWSPACE"
     bot.permanent_space_members = []
@@ -219,7 +219,7 @@ def test_permanent_space_members_added():
     # should be appended to the membership list without duplicating an existing operator.
     bot = make_bot(WED, clear=True)
     del bot._create_session_thread  # use the real implementation, not the stub
-    bot.include_midnight_shifts = False
+    bot.ms_mode = "off"
     bot.shift_trading_space_id = None
     bot.sr = types.SimpleNamespace(
         getSchedule=lambda weekday: [
@@ -241,7 +241,7 @@ def test_shift_trading_failure_keeps_session_space():
     bot = make_bot(WED, clear=True)
     del bot._create_session_thread
     bot.shift_trading_space_id = "TRADE"
-    bot.include_midnight_shifts = False
+    bot.ms_mode = "off"
     bot.sr = types.SimpleNamespace(
         getSchedule=lambda weekday: [("ES1", "op1@umbc.edu")] + [("X", "1")] * 5
     )
@@ -288,7 +288,7 @@ def _trade_bot():
     bot.sr = types.SimpleNamespace(
         getSchedule=lambda weekday: [("ES1", "op1@umbc.edu")] + [("X", "1")] * 5
     )
-    bot.include_midnight_shifts = False
+    bot.ms_mode = "off"
     bot.authorized_shifters = ["mod@umbc.edu"]
     bot.state.set_session_for_day(1, parent_id="SPACE1")
     bot.operators_path = os.path.join(tempfile.mkdtemp(), "operators.csv")
@@ -392,7 +392,7 @@ def test_shift_log():
     assert any(r["date"] == "2026-07-01" and r["operator"] == "old@umbc.edu" for r in rows)
 
     # Midnight shifts appear once enabled
-    bot.include_midnight_shifts = True
+    bot.ms_mode = "on"
     bot._log_tonight()
     assert len([r for r in _log_rows(bot) if r["date"] == night]) == 6
 
@@ -453,12 +453,90 @@ def test_help_messages():
     bot.handle_message("R", "skyBot help shifters", "a@umbc.edu", "m")
     general, shifters = (t for room, t in bot.client.sent)
 
+    assert "drive.google.com/file/d/1G1tbS53TBHvr76NuH4n1vADuXVu-dCDg" in general, "handbook link"
     for cmd in ("`details`", "`graph`", "`sessions`", "`claim ", "`trade ", "`ping`", "`help shifters`"):
         assert cmd in general, cmd
     assert "check sessions" not in general and "link session" not in general, "shifter commands stay out of the general help"
-    for cmd in ("`check sessions`", "`cancel`", "`schedule ", "`enable ms`", "`event add", "`link session"):
+    for cmd in ("`check sessions`", "`cancel`", "`schedule ", "`auto ms`", "`enable ms`", "`event add", "`link session"):
         assert cmd in shifters, cmd
     assert all(len(t.encode()) < 7000 for t in (general, shifters)), "must fit in one WebEx message"
+
+
+def test_shift_hours_table():
+    import shifts
+
+    D = real_dt.date
+    # Handbook Table 2 (FY2025): every row, night start -> class and ES1 start
+    handbook = [
+        (D(2024, 6, 24), "9-10 hour night", "19:30"), (D(2024, 7, 22), "9-10 hour night", "19:30"),
+        (D(2024, 8, 26), "11 hour night", "18:45"), (D(2024, 9, 23), "12 hour night", "18:00"),
+        (D(2024, 10, 28), "13 hour night", "17:00"), (D(2024, 11, 25), "14-15 hour night", "16:00"),
+        (D(2024, 12, 23), "14-15 hour night", "16:00"), (D(2025, 1, 27), "14-15 hour night", "16:00"),
+        (D(2025, 2, 24), "13 hour night", "17:00"), (D(2025, 3, 24), "12 hour night", "18:00"),
+        (D(2025, 4, 28), "11 hour night", "18:45"), (D(2025, 5, 26), "9-10 hour night", "19:30"),
+    ]
+    for night, label, es1 in handbook:
+        assert shifts.class_for(night) == label, night
+        assert f"{shifts.shift_windows(night)['ES1'][0]:%H:%M}" == es1, night
+
+    # Changes take effect on the Monday closest to the anchor date, in every year
+    assert shifts.closest_monday(D(2025, 8, 25)) == D(2025, 8, 25)  # Monday
+    assert shifts.closest_monday(D(2025, 8, 26)) == D(2025, 8, 25)  # Tuesday -> back
+    assert shifts.closest_monday(D(2025, 8, 28)) == D(2025, 8, 25)  # Thursday -> back
+    assert shifts.closest_monday(D(2025, 8, 29)) == D(2025, 9, 1)   # Friday -> forward
+    assert shifts.closest_monday(D(2025, 8, 31)) == D(2025, 9, 1)   # Sunday -> forward
+    assert shifts.class_for(D(2025, 8, 24)) == "9-10 hour night"    # anchor is Tue 08-26; switch is Mon 08-25
+    assert shifts.class_for(D(2025, 8, 25)) == "11 hour night"
+    assert shifts.class_for(D(2026, 2, 22)) == "14-15 hour night"   # January/February belong to November's change
+    assert shifts.class_for(D(2026, 2, 23)) == "13 hour night"
+    assert shifts.class_for(D(2026, 1, 15)) == "14-15 hour night"
+
+    # Every class tiles the night: ES1 -> (MS1) -> GS1 and ES2 -> (MS2) -> GS2 are back to back
+    # and the grid ends within an hour of the stated end of night.
+    for label, ((h, m), (eh, em), spec) in shifts.CLASSES.items():
+        for chain in (("ES1", "MS1", "GS1"), ("ES2", "MS2", "GS2")):
+            parts = [spec[n] for n in chain if n in spec]
+            assert parts[0][0] == (0 if chain[0] == "ES1" else 1), label
+            for (a_off, a_len), (b_off, _) in zip(parts, parts[1:]):
+                assert a_off + a_len == b_off, (label, chain)
+        end_grid = max(o + l for o, l in spec.values())
+        night_len = ((eh * 60 + em) - (h * 60 + m)) % 1440 / 60
+        assert 0 <= end_grid - night_len < 1, (label, end_grid, night_len)
+
+    # Concrete examples
+    winter, summer = D(2026, 12, 17), D(2026, 7, 10)
+    assert shifts.has_midnight_shifts(winter) and not shifts.has_midnight_shifts(summer)
+    assert shifts.describe(winter, "ES1") == "16:00-21:00" and shifts.describe(winter, "GS2") == "03:00-07:30"
+    assert shifts.describe(summer, "ES1") == "19:30-01:30" and shifts.describe(summer, "GS2") == "02:30-06:00"
+    assert shifts.describe(summer, "MS1") is None
+
+
+def test_auto_midnight_shifts_and_hours():
+    bot = make_bot(WED, clear=True)
+    bot.client.mention_person = lambda e: f"@{e}"
+    sched = [("ES1", "a@umbc.edu")] + [("X", "1")] * 5
+    winter, summer = real_dt.date(2026, 12, 17), real_dt.date(2026, 7, 10)
+
+    bot.ms_mode = "auto"
+    msg, _ = bot._build_operator_message(sched, winter)
+    assert msg.splitlines()[0] == "ES1 (16:00-21:00): @a@umbc.edu"
+    assert [l.split(" ")[0] for l in msg.splitlines()] == ["ES1", "ES2", "MS1", "MS2", "GS1", "GS2"]
+    assert "MS1" in bot._needed_shifts(sched, winter)
+    msg, _ = bot._build_operator_message(sched, summer)
+    assert [l.split(" ")[0] for l in msg.splitlines()] == ["ES1", "ES2", "GS1", "GS2"]
+    assert "MS1" not in bot._needed_shifts(sched, summer)
+
+    # Manual overrides win; auto restores the default
+    bot._write_config = lambda: None
+    bot.authorized_shifters = ["me@umbc.edu"]
+    bot.handle_message("R", "disable ms", "me@umbc.edu", "m")
+    assert bot.ms_mode == "off" and not bot._ms_active(winter)
+    bot.handle_message("R", "enable ms", "me@umbc.edu", "m")
+    assert bot.ms_mode == "on" and bot._ms_active(summer)
+    msg, _ = bot._build_operator_message(sched, summer)
+    assert "MS1: Operator needed" in msg, "forced-on MS shifts with no hours for that night show the bare name"
+    bot.handle_message("R", "auto ms", "me@umbc.edu", "m")
+    assert bot.ms_mode == "auto" and bot._ms_active(winter) and not bot._ms_active(summer)
 
 
 def test_schedule_change_updates_memory():
@@ -521,6 +599,8 @@ if __name__ == "__main__":
     test_shift_log()
     test_command_logging_and_details()
     test_help_messages()
+    test_shift_hours_table()
+    test_auto_midnight_shifts_and_hours()
     test_schedule_change_updates_memory()
     test_link_session_command()
     print("All scheduled-job logic checks passed")

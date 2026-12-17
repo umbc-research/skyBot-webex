@@ -255,8 +255,8 @@ Require the sender's email to be in `AUTHORIZED_SHIFTERS`. If not authorized, bo
 | `claim YYYY-MM-DD SHIFT` | Anyone can take an open shift for themselves (see below) |
 | `cancel` | Cancels today's session (must be sent from inside the session space) |
 | `uncancel` | Uncancels a cancelled session (must be sent from inside the session space) |
-| `enable ms` | Enables midnight shift pinging in new session spaces; persists to config.csv |
-| `disable ms` | Disables midnight shift pinging; persists to config.csv |
+| `auto ms` | Midnight shifts follow the night length (the default); persists to config.csv |
+| `enable ms` / `disable ms` | Force midnight shifts on or off for every night until `auto ms`; persists to config.csv |
 | `schedule DAY SHIFT USERNAME` | Updates the schedule CSV (e.g. `schedule mon ES1 broslin1`) |
 | `link session YYYY-MM-DD SPACE_ID` | Re-links the bot to an existing session space (recovery if sessions.csv is out of sync) |
 | `event add\|cancel YYYY-MM-DD HH:MM[-HH:MM] <title>` | Adds or cancels an observatory event (open house, tour, etc.) on the Events space + Google Calendar |
@@ -296,13 +296,29 @@ Format: `claim YYYY-MM-DD SHIFT` — usable by anyone listed in `data/operators.
 
 Only open shifts ("Operator needed") can be claimed; an assigned shift is refused with a pointer to `trade`. The sender is added to the session space, an announcement is posted there with the updated roster, and the sender gets a confirmation.
 
+### Shift hours (`shifts.py`)
+
+Shift hours follow the UMBC Observatory Handbook, Appendix A. `shifts.py` holds it as plain data: `CLASSES` (for each class of night, the ES1 start time, when the night ends, and each shift's start offset and length, in local clock time) and `TRANSITIONS` (the calendar of when the class changes). There is no sunrise/sunset calculation and no rounding: the class for a date comes only from the calendar. The session roster, the "Updated schedule" re-post, and the open-shift callout show each shift's hours, for example `ES1 (16:00-21:00)`.
+
+| Class | Starts (closest Monday to) | ES1 starts | Ends | Midnight shifts |
+|---|---|---|---|---|
+| 9-10 hours | 26 May | 19:30 | 06:00 | no |
+| 11 hours | 26 Aug and 28 Apr | 18:45 | 06:30 | no |
+| 12 hours | 23 Sep and 24 Mar | 18:00 | 07:00 | no |
+| 13 hours | 28 Oct and 24 Feb | 17:00 | 07:00 | yes |
+| 14-15 hours | 25 Nov | 16:00 | 07:30 | yes |
+
+Each change takes effect on the Monday closest to its date every year (Monday to Thursday round back, Friday to Sunday round forward). These are the dates in the handbook's Table 2, so FY2025 matches it exactly, and later years shift by at most three days. For example, in 2025 the 11-hour class begins Monday 25 Aug instead of Tuesday 26 Aug. To change the calendar or the hours, edit `TRANSITIONS` or `CLASSES`.
+
+Midnight shifts follow the same calendar in `auto` mode (the default): MS1/MS2 appear in the roster, open-shift list and shift log only during the 13-hour and 14-15-hour classes (late October to late March). `enable ms` / `disable ms` force them on or off for every night, and `auto ms` returns to the default.
+
 ### One-night overrides
 
 Trades and claims apply to that night only; the weekly schedule (`schedule.csv`) is unchanged. Overrides are stored in `data/shift_overrides.csv` (`date,shift_index,email`), survive restarts, and are dropped once the date passes. The roster, open-shift callouts, and the "Updated schedule" post all include them.
 
 ### Shift log (`data/shift_log.csv`)
 
-A CSV for reporting on shifts that could have been held. Every night, one row per shift (MS1/MS2 only while midnight shifts are enabled):
+A CSV for reporting on shifts that could have been held. Every night, one row per shift (MS1/MS2 only on nights that have midnight shifts):
 
 | Column | Values |
 |---|---|
@@ -366,11 +382,11 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 
 **Runtime config file:** `data/config.csv`
 
-Single key-value used to persist the midnight shift toggle across restarts:
+Single key-value used to persist the midnight shift mode across restarts (`auto`, `on` or `off`):
 ```
-midnight_shifts_enabled,0
+midnight_shifts_mode,auto
 ```
-Read on startup by `_read_config()`. Written by `enable ms` / `disable ms` commands via `_write_config()`.
+Read on startup by `_read_config()`. Written by `enable ms` / `disable ms` / `auto ms` via `_write_config()`. A leftover `midnight_shifts_enabled` line from older versions is ignored.
 
 ---
 
@@ -477,7 +493,7 @@ The bot has no knowledge of manually created spaces. Either:
 
 ### Midnight shift setting lost after restart
 
-`enable ms` / `disable ms` persist to `data/config.csv`. If the file is missing or corrupt, the bot defaults to `False` (midnight shifts disabled). Re-run the command to restore the setting.
+`enable ms` / `disable ms` / `auto ms` persist to `data/config.csv`. If the file is missing, or has no `midnight_shifts_mode` line, the bot uses `auto`. Re-run the command to restore a forced setting.
 
 ---
 

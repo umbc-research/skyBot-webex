@@ -76,8 +76,8 @@ data/sessions.csv
 
 data/config.csv
   Runtime toggles. Currently stores:
-  midnight_shifts_enabled,1  (1=on, 0=off)
-  Controls whether MS (midnight shift) pings are sent.
+  midnight_shifts_mode,auto  (auto = follow the night length, on, off)
+  Controls whether MS (midnight shift) shifts are in the roster.
 
 
 CONFIGURATION

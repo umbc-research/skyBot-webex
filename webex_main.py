@@ -31,6 +31,7 @@ PARENT_DIR = os.path.join(WEBEX_DIR, '..')
 sys.path.insert(0, PARENT_DIR)
 from WeatherCompiler import WeatherCompiler
 from ScheduleReader import ScheduleReader
+import shifts
 
 # Load environment variables
 dotenv.load_dotenv(os.path.join(WEBEX_DIR, '.env'))
@@ -93,7 +94,7 @@ class SkyBotWebEx:
         os.chdir(original_dir)
 
         # Configuration
-        self.include_midnight_shifts = False
+        self.ms_mode = 'auto'  # 'auto' follows the handbook calendar (shifts.py); 'on'/'off' are manual overrides
         self.authorized_shifters = self._load_authorized_shifters()
         self.permanent_space_members = self._load_permanent_space_members()
         self.observing_space_id = normalize_room_id(os.getenv("WEBEX_OBSERVING_SPACE_ID"))
@@ -133,16 +134,26 @@ class SkyBotWebEx:
             with open(os.path.join(WEBEX_DIR, "data/config.csv"), "r") as f:
                 for line in f.read().splitlines():
                     parts = line.split(',')
-                    if parts[0] == "midnight_shifts_enabled":
-                        self.include_midnight_shifts = parts[1] == '1'
+                    if parts[0] == "midnight_shifts_mode" and parts[1] in ('auto', 'on', 'off'):
+                        self.ms_mode = parts[1]
         except FileNotFoundError:
             self._write_config()
 
     def _write_config(self):
         """Write configuration to config.csv"""
         with open(os.path.join(WEBEX_DIR, "data/config.csv"), "w") as f:
-            ms_enabled = '1' if self.include_midnight_shifts else '0'
-            f.write(f"midnight_shifts_enabled,{ms_enabled}\n")
+            f.write(f"midnight_shifts_mode,{self.ms_mode}\n")
+
+    def _ms_active(self, date: datetime.date) -> bool:
+        """Whether midnight shifts run on the night starting on `date`."""
+        if self.ms_mode == 'auto':
+            return shifts.has_midnight_shifts(date)
+        return self.ms_mode == 'on'
+
+    def _shift_label(self, date: datetime.date, name: str) -> str:
+        """'ES1 (16:00-21:00)' for that night's hours, or just the name if there are none."""
+        hours = shifts.describe(date, name)
+        return f"{name} ({hours})" if hours else name
 
     # === Command Handling ===
 
@@ -222,12 +233,10 @@ class SkyBotWebEx:
         elif cmd == 'uncancel':
             if self._check_shifter(person_email, room_id, parent_id):
                 self._cmd_uncancel(room_id, parent_id)
-        elif cmd == 'enable ms':
+        elif cmd in ('enable ms', 'disable ms', 'auto ms'):
             if self._check_shifter(person_email, room_id, parent_id):
-                self._cmd_enable_ms(room_id, parent_id)
-        elif cmd == 'disable ms':
-            if self._check_shifter(person_email, room_id, parent_id):
-                self._cmd_disable_ms(room_id, parent_id)
+                modes = {'enable ms': 'on', 'disable ms': 'off', 'auto ms': 'auto'}
+                self._cmd_set_ms(room_id, modes[cmd], parent_id)
         elif cmd.startswith('schedule'):
             if self._check_shifter(person_email, room_id, parent_id):
                 self._cmd_schedule(room_id, cmd, parent_id)
@@ -282,7 +291,8 @@ class SkyBotWebEx:
                 "**Schedule**\n"
                 "- `schedule mon ES1 username` - Change the repeating weekly schedule (day, shift, UMBC username)\n"
                 "- `trade YYYY-MM-DD SHIFT email` - Move any shift to someone else, even if it isn't yours\n"
-                "- `enable ms` / `disable ms` - Turn midnight shifts on (winter) or off (summer)\n\n"
+                "- `auto ms` - Midnight shifts follow the handbook calendar (the default: late October to late March)\n"
+                "- `enable ms` / `disable ms` - Force midnight shifts on or off for every night (undo with `auto ms`)\n\n"
                 "**Events and recovery**\n"
                 "- `event add YYYY-MM-DD HH:MM-HH:MM Title` - Add an observatory event (open house, tour). Use `event cancel` to remove one\n"
                 "- `link session YYYY-MM-DD SPACE_ID` - Reconnect the bot to an existing session space if it loses track\n\n"
@@ -310,6 +320,10 @@ class SkyBotWebEx:
                 "(ES1, ES2, MS1, MS2, GS1, GS2). Dates are YYYY-MM-DD, "
                 "and `claim` and `trade` work for tonight and the next two nights. "
                 "Only operators on the roster can claim a shift.\n\n"
+                "**Shift hours**\n"
+                "Shift hours change through the year as the nights get longer and shorter, and the long winter nights "
+                "(late October to late March) add the two Midnight shifts. Each session space shows that night's hours next to every shift, "
+                "like `ES1 (16:00-21:00)`. The full table is in the [UMBC Observatory Handbook](https://drive.google.com/file/d/1G1tbS53TBHvr76NuH4n1vADuXVu-dCDg/view?usp=drive_link), Appendix A (Observing Shift Table).\n\n"
                 "**What skyBot does on its own**\n"
                 "- Around 12:05 pm it checks the forecast, creates a space for each clear night, and posts a summary to Shift Calling.\n"
                 "- Around 3:05 pm it checks tonight again and cancels the session if the weather turned bad.\n"
@@ -473,25 +487,16 @@ class SkyBotWebEx:
 
         self.client.send_message(room_id, "Session has been uncancelled.")
 
-    def _cmd_enable_ms(self, room_id: str, parent_id: str = None):
-        """Enable midnight shifts."""
-        self.include_midnight_shifts = True
+    def _cmd_set_ms(self, room_id: str, mode: str, parent_id: str = None):
+        """Set the midnight-shift mode: 'on', 'off', or 'auto' (follow the handbook calendar)."""
+        self.ms_mode = mode
         self._write_config()
-        self.client.send_message(
-            room_id,
-            "Midnight shifts enabled - MS operators will be pinged in new observing session threads",
-            parent_id=parent_id
-        )
-
-    def _cmd_disable_ms(self, room_id: str, parent_id: str = None):
-        """Disable midnight shifts."""
-        self.include_midnight_shifts = False
-        self._write_config()
-        self.client.send_message(
-            room_id,
-            "Midnight shifts disabled - MS operators will NOT be pinged in new observing session threads",
-            parent_id=parent_id
-        )
+        messages = {
+            'on': "Midnight shifts are ON for every night until you run `auto ms`.",
+            'off': "Midnight shifts are OFF for every night until you run `auto ms`.",
+            'auto': "Midnight shifts now follow the handbook calendar (on from late October to late March).",
+        }
+        self.client.send_message(room_id, messages[mode], parent_id=parent_id)
 
     @_with_session_lock
     def _cmd_schedule(self, room_id: str, cmd: str, parent_id: str = None):
@@ -749,7 +754,7 @@ class SkyBotWebEx:
         """Create a new session space for a day."""
         obs_date = datetime.date.today() + datetime.timedelta(days=day - 1)
         schedule = self._schedule_for(obs_date)
-        operator_message, operator_emails = self._build_operator_message(schedule)
+        operator_message, operator_emails = self._build_operator_message(schedule, obs_date)
         member_emails = operator_emails + [
             e for e in self.permanent_space_members if e not in operator_emails
         ]
@@ -772,11 +777,11 @@ class SkyBotWebEx:
                 self.client.send_message(self.shift_trading_space_id, roster, markdown=roster)
 
                 # Call out unfilled shifts in Shift Trading (no operator role to ping in WebEx)
-                needed = self._needed_shifts(schedule)
+                needed = self._needed_shifts(schedule, obs_date)
                 if needed:
                     callout = (
                         f"⚠️ **Open shifts for {obs_date}** needing coverage: "
-                        f"{', '.join(needed)}.\n"
+                        f"{', '.join(self._shift_label(obs_date, n) for n in needed)}.\n"
                         f"To claim one, message @skyBot: `claim {obs_date} {needed[0]}` "
                         f"(use the date and shift you want). "
                         f"Send `@skyBot help` to see the syntax for all commands."
@@ -789,42 +794,39 @@ class SkyBotWebEx:
 
         return space_id
 
-    def _needed_shifts(self, schedule) -> list:
-        """Names of shifts with no operator assigned (email == '1'), respecting the
-        midnight-shift toggle so disabled MS shifts aren't reported as needed."""
-        shift_names = ['ES1', 'ES2', 'MS1', 'MS2', 'GS1', 'GS2']
-        needed = []
-        for i, name in enumerate(shift_names):
-            if i in [2, 3] and not self.include_midnight_shifts:
-                continue
-            if schedule[i][1] == '1':
-                needed.append(name)
-        return needed
+    def _needed_shifts(self, schedule, date: datetime.date) -> list:
+        """Names of shifts with no operator assigned (email == '1'), leaving out
+        midnight shifts that don't run that night."""
+        ms_active = self._ms_active(date)
+        return [
+            name for i, name in enumerate(SHIFT_NAMES)
+            if (ms_active or not name.startswith('MS')) and schedule[i][1] == '1'
+        ]
 
     def _post_schedule(self, space_id: str, date: datetime.date):
         """Post the current operator schedule to a session space."""
         schedule = self._schedule_for(date)
-        message, _ = self._build_operator_message(schedule)
+        message, _ = self._build_operator_message(schedule, date)
         header = f"**Updated schedule for {date}:**\n{message}"
         self.client.send_message(space_id, header, markdown=header)
 
-    def _build_operator_message(self, schedule) -> tuple:
-        """Build operator assignment message with mentions. Returns (message, emails)."""
+    def _build_operator_message(self, schedule, date: datetime.date) -> tuple:
+        """Build operator assignment message with mentions and shift hours. Returns (message, emails)."""
         lines = []
         emails = []
-        shift_names = ['ES1', 'ES2', 'MS1', 'MS2', 'GS1', 'GS2']
+        ms_active = self._ms_active(date)
 
-        for i, shift in enumerate(shift_names):
-            # Skip MS shifts if disabled
-            if i in [2, 3] and not self.include_midnight_shifts:
+        for i, shift in enumerate(SHIFT_NAMES):
+            if shift.startswith('MS') and not ms_active:
                 continue
 
+            label = self._shift_label(date, shift)
             email = schedule[i][1]
             if email == '1':
-                lines.append(f"{shift}: Operator needed")
+                lines.append(f"{label}: Operator needed")
             else:
                 mention = self.client.mention_person(email)
-                lines.append(f"{shift}: {mention}")
+                lines.append(f"{label}: {mention}")
                 if email not in emails:
                     emails.append(email)
 
@@ -859,10 +861,11 @@ class SkyBotWebEx:
             cancelled = self.state.get_session_for_day(1)['is_cancelled']
             date = str(today)
             schedule = self._schedule_for(today)
+            ms_active = self._ms_active(today)
 
             rows = []
             for i, name in enumerate(SHIFT_NAMES):
-                if i in (2, 3) and not self.include_midnight_shifts:
+                if name.startswith('MS') and not ms_active:
                     continue
                 operator = '' if schedule[i][1] == '1' else schedule[i][1]
                 if cancelled:
