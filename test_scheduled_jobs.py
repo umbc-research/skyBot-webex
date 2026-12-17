@@ -36,7 +36,7 @@ class FakeClient:
     def send_message(self, room_id, text, markdown=None, files=None, parent_id=None):
         self.sent.append((room_id, text))
 
-    def find_space_by_title(self, title, team_id=None):
+    def find_space_by_title(self, title):
         return self.existing.get(title)
 
     def mention_person(self, email):
@@ -90,7 +90,6 @@ def make_bot(today, clear):
     bot.report_path = os.path.join(TMPDIR, "report.txt")
     bot.shift_calling_space_id = "OBS_SESS"
     bot.shift_trading_space_id = None
-    bot.team_id = None
     bot._create_session_thread = lambda day, wc: "NEWSPACE"
     bot.permanent_space_members = []
     return bot
@@ -147,9 +146,10 @@ def test_daily_check_summary():
     bot = make_bot(WED, clear=False)
     bot.daily_check()
     texts = [t for room, t in bot.client.sent if room == "OBS_SESS"]
-    assert any("Cancelled" in t for t in texts), "summary should show day 1 Cancelled"
-    assert sum("Looks bad" in t for t in texts) == 2, "days 2-3 should be Looks bad"
-    assert texts[-1] == "Daily checks complete"
+    assert len(texts) == 1, "summary should be a single message"
+    assert texts[0].startswith("Daily checks complete")
+    assert "Cancelled" in texts[0], "summary should show day 1 Cancelled"
+    assert texts[0].count("Looks bad") == 2, "days 2-3 should be Looks bad"
 
 
 def test_obs_sess_check_status_post():
@@ -204,8 +204,6 @@ def test_permanent_space_members_added():
     del bot._create_session_thread  # use the real implementation, not the stub
     bot.include_midnight_shifts = False
     bot.shift_trading_space_id = None
-    bot.team_id = None
-    bot.team_id = None
     bot.sr = types.SimpleNamespace(
         getSchedule=lambda weekday: [
             ("ES1", "op1@umbc.edu"), ("ES2", "1"), ("MS1", "1"),
@@ -219,6 +217,53 @@ def test_permanent_space_members_added():
     create_call = next(c for c in bot.session_manager.calls if c[0] == "create_session_space")
     member_emails = create_call[2]["operator_emails"]
     assert member_emails == ["op1@umbc.edu", "coordinator@umbc.edu"], member_emails
+
+
+def test_shift_trading_failure_keeps_session_space():
+    # Posting to Shift Trading fails (e.g. bot not a member) -> session space still returned
+    bot = make_bot(WED, clear=True)
+    del bot._create_session_thread
+    bot.shift_trading_space_id = "TRADE"
+    bot.include_midnight_shifts = False
+    bot.sr = types.SimpleNamespace(
+        getSchedule=lambda weekday: [("ES1", "op1@umbc.edu")] + [("X", "1")] * 5
+    )
+
+    def failing_send(room_id, text, markdown=None, files=None, parent_id=None):
+        raise RuntimeError("must join the team conversation")
+
+    bot.client.send_message = failing_send
+    bot.session_manager.create_session_space = lambda **kw: "NEWSPACE"
+    assert bot._create_session_thread(1, _current_wc) == "NEWSPACE"
+
+
+def test_blocked_team_guard():
+    from webex_client import WebExClient
+
+    posted = []
+    rooms = {
+        "IN_BLOCKED": types.SimpleNamespace(id="IN_BLOCKED", title="Obs Ses 2026-07-08", teamId="BAD"),
+        "OK": types.SimpleNamespace(id="OK", title="Obs Ses 2026-07-08", teamId=None),
+    }
+    api = types.SimpleNamespace(
+        rooms=types.SimpleNamespace(get=lambda rid: rooms[rid], list=lambda: list(rooms.values())),
+        messages=types.SimpleNamespace(create=lambda **kw: posted.append(kw["roomId"]) or types.SimpleNamespace(id="m")),
+    )
+    c = WebExClient.__new__(WebExClient)
+    c.api, c.blocked_team_ids, c._room_blocked = api, {"BAD"}, {}
+
+    assert c.send_message("IN_BLOCKED", "hi") is None and posted == []
+    assert c.send_message("OK", "hi") == "m" and posted == ["OK"]
+    assert c.find_space_by_title("Obs Ses 2026-07-08") == "OK", "must not adopt a blocked-team space"
+
+
+def test_normalize_room_id():
+    from webex_client import normalize_room_id
+
+    encoded = "Y2lzY29zcGFyazovL3VzL1JPT00vNTQ3N2M5YjAtNWZiMi0xMWYxLWI5NjItMDExNDhhMjA3NmFm"
+    assert normalize_room_id("5477c9b0-5fb2-11f1-b962-01148a2076af") == encoded
+    assert normalize_room_id(encoded) == encoded, "encoded IDs pass through unchanged"
+    assert normalize_room_id(None) is None and normalize_room_id("") == ""
 
 
 def test_schedule_change_updates_memory():
@@ -273,6 +318,9 @@ if __name__ == "__main__":
     test_obs_sess_check_status_post()
     test_existing_space_adopted()
     test_permanent_space_members_added()
+    test_shift_trading_failure_keeps_session_space()
+    test_blocked_team_guard()
+    test_normalize_room_id()
     test_schedule_change_updates_memory()
     test_link_session_command()
     print("All scheduled-job logic checks passed")

@@ -37,7 +37,7 @@ WeatherCompiler.py  — Fetches NOAA + ClearOutside data, computes cloud cover f
 ScheduleReader.py   — Reads/writes the shift schedule from schedule.csv
 htmlParser.py       — Scrapes NOAA and ClearOutside HTML pages
 list_spaces.py      — Utility: prints all teams/spaces the bot is in (for finding space IDs)
-create_events_space.py — Utility: creates the "Events" space in the UMBC Observatory team (idempotent)
+create_events_space.py — Utility: creates the standalone "Events" space (idempotent)
 test_scheduled_jobs.py — Offline logic checks for the scheduled jobs (fake weather/client/dates)
 ```
 
@@ -151,7 +151,7 @@ To shift the cadence, change the anchor to any due Monday.
 3. If clear: `_create_session_thread(day, wc)` is called.
    - Looks up today's shift schedule via `ScheduleReader.getSchedule(weekday)`.
    - Builds operator message with `<@personEmail:x@umbc.edu>` mentions.
-   - Creates a new WebEx Space titled `Obs Ses YYYY-MM-DD` inside the UMBC Observatory team.
+   - Creates a new WebEx Space titled `Obs Ses YYYY-MM-DD` as a standalone space (not inside any team).
    - Adds each scheduled operator as a space member.
    - Posts operator assignments.
    - Posts initial weather forecast (`ccForecast`).
@@ -169,7 +169,7 @@ Command: `create session YYYY-MM-DD` (shifters only).
 ### Daily update (existing session)
 On subsequent `daily_check` runs: if a space already exists and is not cancelled, posts updated weather + GO/Looks bad status inside the space.
 
-If a space titled `Obs Ses YYYY-MM-DD` already exists in the team but isn't recorded in `sessions.csv`, the check adopts it (records its ID) and posts the update there instead of creating a duplicate. `create session` does the same.
+If a space titled `Obs Ses YYYY-MM-DD` already exists but isn't recorded in `sessions.csv`, the check adopts it (records its ID) and posts the update there instead of creating a duplicate. `create session` does the same.
 
 ### Evening update
 `obs_sess_check` at 15:05 re-checks tonight only and posts an updated forecast + observing hours or cancels.
@@ -327,6 +327,7 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | `WEBEX_SHIFT_CALLING_SPACE_ID` | "Shift Calling" space: daily check summaries and evening check status posts |
 | `WEBEX_SHIFT_TRADING_SPACE_ID` | Space where shift rosters are posted when a session space is created |
 | `WEBEX_EVENTS_SPACE_ID` | "Events" space for observatory event cards (open house, tours, timesheets); cards skipped if unset |
+| `BLOCKED_TEAM_IDS` | Comma-separated team IDs the bot must never write to (posts to spaces in those teams are skipped and logged; those spaces are never adopted) |
 | `GOOGLE_SERVICE_ACCOUNT_FILE` | Path to the Google service-account JSON key (optional; calendar writes no-op if unset) |
 | `GOOGLE_CALENDAR_ID` | Calendar to write events to (e.g. `observatory@umbc.edu`); required alongside the key for calendar writes |
 | `WEBHOOK_URL` | Public HTTPS base URL (e.g. ngrok URL); bot registers `{WEBHOOK_URL}/webhook` with WebEx |
@@ -473,7 +474,7 @@ In group spaces, WebEx strips the @mention from the message text before deliveri
 ### Session spaces are real spaces, not threads
 
 Unlike Discord (which used forum threads), each observing session gets a full independent WebEx Space. This means:
-- The bot must be explicitly added as a moderator/member of the UMBC Observatory team to create spaces within it.
+- The bot never creates spaces inside a team. Teams listed in `BLOCKED_TEAM_IDS` are also never posted to or adopted from; messages to spaces in those teams are skipped and logged.
 - Space IDs (not message IDs) are stored in `sessions.csv`.
 - `cancel` and `uncancel` identify the session by matching `room_id` (where the message was sent) against stored space IDs.
 

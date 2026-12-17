@@ -4,8 +4,26 @@ WebEx API Client Wrapper for SkyBot
 Provides a simplified interface to the WebEx Teams SDK.
 """
 
+import base64
+import logging
+import os
+import re
+
 from webexteamssdk import WebexTeamsAPI
 from typing import Optional, List
+
+log = logging.getLogger(__name__)
+
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+
+
+def normalize_room_id(room_id):
+    """Convert a bare space UUID (as shown in the WebEx app) to the API's encoded ID.
+    Already-encoded IDs and empty values are returned unchanged."""
+    if room_id and _UUID_RE.match(room_id.strip()):
+        raw = f"ciscospark://us/ROOM/{room_id.strip()}".encode()
+        return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    return room_id.strip() if room_id else room_id
 
 
 class WebExClient:
@@ -21,6 +39,11 @@ class WebExClient:
         self.api = WebexTeamsAPI(access_token=token)
         self.bot_id = None
         self.bot_email = None
+        # Teams the bot must never write to (comma-separated IDs in BLOCKED_TEAM_IDS)
+        self.blocked_team_ids = {
+            t.strip() for t in os.getenv("BLOCKED_TEAM_IDS", "").split(",") if t.strip()
+        }
+        self._room_blocked = {}
         self._init_bot_info()
 
     def _init_bot_info(self):
@@ -56,6 +79,10 @@ class WebExClient:
         Returns:
             The message ID of the sent message
         """
+        if self._is_blocked_room(room_id):
+            log.warning("Not posting to space %s: it belongs to a blocked team", room_id)
+            return None
+
         kwargs = {"roomId": room_id, "text": text}
         if markdown:
             kwargs["markdown"] = markdown
@@ -66,6 +93,14 @@ class WebExClient:
 
         message = self.api.messages.create(**kwargs)
         return message.id
+
+    def _is_blocked_room(self, room_id: str) -> bool:
+        if not self.blocked_team_ids:
+            return False
+        if room_id not in self._room_blocked:
+            team_id = getattr(self.api.rooms.get(room_id), "teamId", None)
+            self._room_blocked[room_id] = team_id in self.blocked_team_ids
+        return self._room_blocked[room_id]
 
     def get_message(self, message_id: str):
         """Get a message by ID."""
@@ -100,29 +135,9 @@ class WebExClient:
 
     # === Space Operations ===
 
-    def create_space(self, title: str, team_id: str = None) -> str:
-        """
-        Create a new space, optionally within a team.
-
-        Args:
-            title: The space title
-            team_id: Optional team ID to create the space within
-
-        Returns:
-            The Space ID
-        """
-        kwargs = {"title": title}
-        if team_id:
-            kwargs["teamId"] = team_id
-        room = self.api.rooms.create(**kwargs)
-        return room.id
-
-    def get_team_id_by_name(self, name: str) -> str:
-        """Look up a team ID by its name."""
-        for team in self.api.teams.list():
-            if team.name == name:
-                return team.id
-        return None
+    def create_space(self, title: str) -> str:
+        """Create a new space (not inside any team). Returns the Space ID."""
+        return self.api.rooms.create(title=title).id
 
     def get_space(self, room_id: str):
         """Get a space by ID."""
@@ -132,11 +147,10 @@ class WebExClient:
         """List all spaces the bot is in."""
         return list(self.api.rooms.list())
 
-    def find_space_by_title(self, title: str, team_id: str = None) -> Optional[str]:
-        """Return the ID of the space with this exact title, or None."""
-        kwargs = {"teamId": team_id} if team_id else {}
-        for room in self.api.rooms.list(**kwargs):
-            if room.title == title:
+    def find_space_by_title(self, title: str) -> Optional[str]:
+        """Return the ID of the space with this exact title (ignoring blocked teams), or None."""
+        for room in self.api.rooms.list():
+            if room.title == title and getattr(room, "teamId", None) not in self.blocked_team_ids:
                 return room.id
         return None
 

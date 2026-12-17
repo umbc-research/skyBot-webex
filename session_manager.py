@@ -34,24 +34,22 @@ class SessionManager:
         self,
         date: datetime.date,
         operator_message: str,
-        operator_emails: List[str],
-        team_id: str = None
+        operator_emails: List[str]
     ) -> str:
         """
-        Create a new private space for an observing session.
+        Create a new private space (outside any team) for an observing session.
 
         Args:
             date: The date of the observing session
             operator_message: Initial message with operator assignments
             operator_emails: List of operator emails to add to the space
-            team_id: Optional team ID to create the space within
 
         Returns:
             The space ID of the new session space
         """
         title = self.space_title(date)
 
-        space_id = self.client.create_space(title, team_id=team_id)
+        space_id = self.client.create_space(title)
         print(f"Created session space: {title} (ID: {space_id})")
 
         # Add operators as members

@@ -16,7 +16,7 @@ import dotenv
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from webex_client import WebExClient
+from webex_client import WebExClient, normalize_room_id
 from session_manager import SessionManager, SessionStateManager
 from gcal_client import GoogleCalendarClient
 from events_manager import EventsManager
@@ -64,7 +64,7 @@ class SkyBotWebEx:
         # Session manager (handles threaded messages)
         self.session_manager = SessionManager(
             client=self.client,
-            space_id=os.getenv("WEBEX_OBSERVING_SPACE_ID")
+            space_id=normalize_room_id(os.getenv("WEBEX_OBSERVING_SPACE_ID"))
         )
 
         # Session state (tracks parent IDs for each day)
@@ -87,10 +87,10 @@ class SkyBotWebEx:
         self.include_midnight_shifts = False
         self.authorized_shifters = self._load_authorized_shifters()
         self.permanent_space_members = self._load_permanent_space_members()
-        self.observing_space_id = os.getenv("WEBEX_OBSERVING_SPACE_ID")
-        self.shift_calling_space_id = os.getenv("WEBEX_SHIFT_CALLING_SPACE_ID")
-        self.shift_trading_space_id = os.getenv("WEBEX_SHIFT_TRADING_SPACE_ID")
-        self.events_space_id = os.getenv("WEBEX_EVENTS_SPACE_ID")
+        self.observing_space_id = normalize_room_id(os.getenv("WEBEX_OBSERVING_SPACE_ID"))
+        self.shift_calling_space_id = normalize_room_id(os.getenv("WEBEX_SHIFT_CALLING_SPACE_ID"))
+        self.shift_trading_space_id = normalize_room_id(os.getenv("WEBEX_SHIFT_TRADING_SPACE_ID"))
+        self.events_space_id = normalize_room_id(os.getenv("WEBEX_EVENTS_SPACE_ID"))
 
         # Google Calendar + Events board (both optional; no-op if unconfigured)
         self.gcal = GoogleCalendarClient(
@@ -98,11 +98,6 @@ class SkyBotWebEx:
             calendar_id=os.getenv("GOOGLE_CALENDAR_ID"),
         )
         self.events = EventsManager(self.client, self.events_space_id, self.gcal)
-        self.team_id = self.client.get_team_id_by_name("UMBC Observatory")
-        if self.team_id:
-            print(f"Found team: UMBC Observatory (ID: {self.team_id})")
-        else:
-            print("WARNING: Could not find team 'UMBC Observatory' - sessions will not be added to the team")
 
         # Schedule coordinator email (for uncancel notifications)
         self.schedule_coordinator_email = os.getenv(
@@ -419,7 +414,10 @@ class SkyBotWebEx:
         self._post_schedule(session['parent_id'], session['date'])
 
         # Ping the schedule coordinator to restore the calendar shifts
-        coord = self.client.mention_person(self.schedule_coordinator_email)
+        coord = " ".join(
+            self.client.mention_person(e.strip())
+            for e in self.schedule_coordinator_email.split(",") if e.strip()
+        )
         note = f"{coord} please recreate the calendar shifts for this session."
         self.client.send_message(session['parent_id'], note, markdown=note)
 
@@ -551,17 +549,13 @@ class SkyBotWebEx:
                 status = "Looks bad"
             status_lines.append(f"{date_str}: {status}")
 
+        summary = "\n".join(["Daily checks complete", *status_lines])
+
         if reply_room_id:
-            self.client.send_message(
-                reply_room_id,
-                "\n".join(["Daily checks complete", *status_lines]),
-                parent_id=reply_parent_id,
-            )
+            self.client.send_message(reply_room_id, summary, parent_id=reply_parent_id)
 
         if self.shift_calling_space_id and (self.shift_calling_space_id != reply_room_id or reply_parent_id):
-            for line in status_lines:
-                self.client.send_message(self.shift_calling_space_id, line)
-            self.client.send_message(self.shift_calling_space_id, "Daily checks complete")
+            self.client.send_message(self.shift_calling_space_id, summary)
 
         print("Daily check complete")
 
@@ -693,7 +687,7 @@ class SkyBotWebEx:
         and return it so updates go there instead of creating a duplicate."""
         obs_date = datetime.date.today() + datetime.timedelta(days=day - 1)
         space_id = self.client.find_space_by_title(
-            SessionManager.space_title(obs_date), team_id=self.team_id
+            SessionManager.space_title(obs_date)
         )
         if space_id:
             self.state.set_session_for_day(day, parent_id=space_id)
@@ -711,8 +705,7 @@ class SkyBotWebEx:
         space_id = self.session_manager.create_session_space(
             date=obs_date,
             operator_message=operator_message,
-            operator_emails=member_emails,
-            team_id=self.team_id
+            operator_emails=member_emails
         )
 
         # Post initial weather
@@ -720,18 +713,24 @@ class SkyBotWebEx:
         self.session_manager.post_weather_update(space_id, details)
 
         # Post shift roster to Shift Trading space
+        # Best-effort: a failure here must not lose the already-created session space.
         if self.shift_trading_space_id:
-            roster = f"**Observing Session {obs_date}**\n{operator_message}"
-            self.client.send_message(self.shift_trading_space_id, roster, markdown=roster)
+            try:
+                roster = f"**Observing Session {obs_date}**\n{operator_message}"
+                self.client.send_message(self.shift_trading_space_id, roster, markdown=roster)
 
-            # Call out unfilled shifts in Shift Trading (no operator role to ping in WebEx)
-            needed = self._needed_shifts(schedule)
-            if needed:
-                callout = (
-                    f"⚠️ **Open shifts for {obs_date}** needing coverage: "
-                    f"{', '.join(needed)}. Please claim one here."
+                # Call out unfilled shifts in Shift Trading (no operator role to ping in WebEx)
+                needed = self._needed_shifts(schedule)
+                if needed:
+                    callout = (
+                        f"⚠️ **Open shifts for {obs_date}** needing coverage: "
+                        f"{', '.join(needed)}. Please claim one here."
+                    )
+                    self.client.send_message(self.shift_trading_space_id, callout, markdown=callout)
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "Could not post roster to the Shift Trading space (is the bot a member?)"
                 )
-                self.client.send_message(self.shift_trading_space_id, callout, markdown=callout)
 
         return space_id
 
