@@ -83,7 +83,7 @@ All jobs run via APScheduler `BackgroundScheduler` with `CronTrigger`. Times are
 2. Writes updated state to `sessions.csv` using each session's date.
 3. Posts a 3-line GO/Looks bad/Cancelled summary to the Shift Calling space (`WEBEX_SHIFT_CALLING_SPACE_ID`).
 
-An authorized shifter can run the same check on demand with `@skyBot check sessions`. The bot acknowledges the request and replies with the three-night summary or an error in the same space or thread.
+An admin can run the same check on demand with `@skyBot check sessions`. The bot acknowledges the request and replies with the three-night summary or an error in the same space or thread.
 
 **`_check_session(day, wc)` logic:**
 ```
@@ -153,7 +153,7 @@ WebEx messages can't recur natively, so the weekly cron job posts each occurrenc
 4. `state.set_session_for_day(day, parent_id=space_id, is_clear=True)` stores the space ID.
 
 ### Creation (manual)
-Command: `create session YYYY-MM-DD` (shifters only).
+Command: `create session YYYY-MM-DD` (admins only).
 - Date must be today, tomorrow, or day after (days 1–3).
 - Checks that no space already exists for that day.
 - Calls same `_create_session_thread` logic as automatic creation.
@@ -224,29 +224,29 @@ Y2lzY29zcGFyazov...,2026-06-29,1,0   ← day 1 (today)
 |---|---|
 | `ping` | Replies with the hostname running the bot |
 | `help` | Plain-language guide for everyone: weather, sessions/shifts, what the bot does automatically |
-| `help shifters` | Lists the authorized-shifter commands (kept out of the general help) |
+| `help admins` | Lists the admin commands (kept out of the general help) |
 | `graph` | Sends the NOAA 48-hour weather forecast image |
 | `details` | Posts cloud cover tables (18:00–05:00) for the next 3 nights as one message |
 | `details today` | Same but only tonight |
 | `details extended` | Cloud cover 18:00–10:00 (includes morning hours) |
-| `roster` | Lists the usernames of authorized shifters and of operators in operators.csv (anyone can run it) |
+| `roster` | Lists the usernames of admins and of operators in operators.csv (anyone can run it) |
 | `sessions` | Lists session status (GO/Cancelled/Pending/None) for today + next 3 days |
 
 All general commands work from any space the bot is in.
 
 **`skybot` prefix:** In group spaces, users @mention the bot, which WebEx strips. The bot also explicitly accepts a `skybot` prefix and strips it. Bare `skybot` with no command → `help`.
 
-### Shifter-only commands
+### Admin-only commands
 
-Require the sender's email to be in `AUTHORIZED_SHIFTERS`. If not authorized, bot replies with a permission error.
+Require the sender's email to be in `ADMINS`. If not authorized, bot replies with a permission error.
 
 | Command | What it does |
 |---|---|
 | `check sessions` | Runs the 12:05 weather and session check on demand for tonight and the next two nights, with the usual session creation, cancellation, and Shift Calling updates |
 | `create session YYYY-MM-DD` | Manually creates a session space for today/tomorrow/day after |
-| `trade YYYY-MM-DD SHIFT new_email` | Trades a shift for that night (shift owner, or any authorized shifter); updates the roster, space membership, posts announcement |
-| `claim YYYY-MM-DD SHIFT` | Operators and shifters can take an open shift for themselves (see below) |
-| `drop YYYY-MM-DD SHIFT` | Give up a shift so coverage is requested (shift owner, or any authorized shifter); see "Shift changes" |
+| `trade YYYY-MM-DD SHIFT new_email` | Trades a shift for that night (shift owner, or any admin); updates the roster, space membership, posts announcement |
+| `claim YYYY-MM-DD SHIFT` | Operators and admins can take an open shift for themselves (see below) |
+| `drop YYYY-MM-DD SHIFT` | Give up a shift so coverage is requested (shift owner, or any admin); see "Shift changes" |
 | `cancel` | Cancels today's session (must be sent from inside the session space) |
 | `uncancel` | Uncancels a cancelled session (must be sent from inside the session space) |
 | `auto ms` | Midnight shifts follow the handbook calendar (the default); persists to config.csv |
@@ -279,7 +279,7 @@ Format: `trade YYYY-MM-DD SHIFT new_email`
 Valid shifts: ES1, ES2, MS1, MS2, GS1, GS2. Date must be within the next 3 days and have an existing session space.
 
 Behavior:
-1. Verifies sender owns the shift OR is an authorized shifter (mods can trade any shift). Not limited to shifters otherwise.
+1. Verifies sender owns the shift OR is an admin (mods can trade any shift). Not limited to admins otherwise.
 2. Removes old operator from the session space if they have no other shifts that day.
 3. Adds new operator to the session space.
 4. Posts announcement with @mentions inside the session space.
@@ -288,9 +288,9 @@ Behavior:
 
 ### `claim` command detail
 
-Format: `claim YYYY-MM-DD SHIFT` — usable by anyone listed in `data/operators.csv` (matched by email, case-insensitive; the file is re-read on every claim, so no restart is needed after adding someone) and by authorized shifters, who need not be in that file. Works from any space the bot is in; the open-shift callout in Shift Trading shows the exact command. `trade` also refuses to assign a shift to anyone who is neither in operators.csv nor an authorized shifter.
+Format: `claim YYYY-MM-DD SHIFT` — usable by anyone listed in `data/operators.csv` (matched by email, case-insensitive; the file is re-read on every claim, so no restart is needed after adding someone) and by admins, who need not be in that file. Works from any space the bot is in; the open-shift callout in Shift Trading shows the exact command. `trade` also refuses to assign a shift to anyone who is neither in operators.csv nor an admin.
 
-Nobody can hold both shifts of a pair on the same night (ES1/ES2, MS1/MS2, GS1/GS2), since the two overlap in time; `claim` and `trade` refuse it, including trades by shifters. Shifts from different pairs (for example GS1 and ES2) are allowed. The same rule applies to the repeating weekly `schedule` command, which refuses to put a username on both shifts of a pair on the same weekday.
+Nobody can hold both shifts of a pair on the same night (ES1/ES2, MS1/MS2, GS1/GS2), since the two overlap in time; `claim` and `trade` refuse it, including trades by admins. Shifts from different pairs (for example GS1 and ES2) are allowed. The same rule applies to the repeating weekly `schedule` command, which refuses to put a username on both shifts of a pair on the same weekday.
 
 Only open shifts ("Operator needed") can be claimed; an assigned shift is refused with a pointer to `trade`. The sender is added to the session space, an announcement is posted there with the updated roster, and the sender gets a confirmation.
 
@@ -310,11 +310,11 @@ Each change takes effect on the Monday closest to its date every year (Monday to
 
 Midnight shifts follow the same calendar in `auto` mode (the default): MS1/MS2 appear in the roster, open-shift list and shift log only during the 13-hour and 14-15-hour classes (late October to late March). `enable ms` / `disable ms` force them on or off for every night, and `auto ms` returns to the default.
 
-### Shift changes: `drop`, the change log, and shifter DMs
+### Shift changes: `drop`, the change log, and admin DMs
 
-`drop YYYY-MM-DD SHIFT` gives up a shift (for tonight and the next two nights, like `trade`/`claim`). The shift's owner can drop their own, and an authorized shifter can drop anyone's. The shift becomes open ("Operator needed"), the person is removed from the session space unless they hold another shift that night, and a **Coverage needed** notice with the exact `claim` command is posted in the session space and in Shift Trading.
+`drop YYYY-MM-DD SHIFT` gives up a shift (for tonight and the next two nights, like `trade`/`claim`). The shift's owner can drop their own, and an admin can drop anyone's. The shift becomes open ("Operator needed"), the person is removed from the session space unless they hold another shift that night, and a **Coverage needed** notice with the exact `claim` command is posted in the session space and in Shift Trading.
 
-Every change to a shift is recorded in `data/shift_changes.csv` (git-ignored) and sent as a WebEx direct message to every authorized shifter except the one who made it. That covers `claim`, `trade`, `drop`, and edits to the repeating weekly schedule with `schedule`. Columns:
+Every change to a shift is recorded in `data/shift_changes.csv` (git-ignored) and sent as a WebEx direct message to every admin except the one who made it. That covers `claim`, `trade`, `drop`, and edits to the repeating weekly schedule with `schedule`. Columns:
 
 | Column | Meaning |
 |---|---|
@@ -360,15 +360,15 @@ Rewrites `data/schedule.csv` in-place. Changes take effect immediately for any f
 
 ## 7. Authorization
 
-**Mechanism:** `AUTHORIZED_SHIFTERS` in `.env` — comma-separated list of UMBC email addresses.
+**Mechanism:** `ADMINS` in `.env` — comma-separated list of UMBC email addresses.
 
 ```
-AUTHORIZED_SHIFTERS=shifter1@umbc.edu,shifter2@umbc.edu,coordinator@umbc.edu
+ADMINS=admin1@umbc.edu,admin2@umbc.edu,coordinator@umbc.edu
 ```
 
 **Check:** `WebExClient.is_authorized(email, allowed_emails)` — case-insensitive comparison, whitespace-trimmed.
 
-**`_check_shifter(email, room_id, parent_id)`:** Called at the top of every shifter command. Sends a permission error and returns False if not authorized; returns True if authorized. The command body only runs if it returns True.
+**`_check_admin(email, room_id, parent_id)`:** Called at the top of every admin command. Sends a permission error and returns False if not authorized; returns True if authorized. The command body only runs if it returns True.
 
 This replaces Discord's role-based system. WebEx has no roles — all spaces are independent, so authorization must be done by email list.
 
@@ -387,7 +387,7 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | `BLOCKED_TEAM_IDS` | Comma-separated team IDs the bot must never write to (posts to spaces in those teams are skipped and logged; those spaces are never adopted) |
 | `WEBHOOK_URL` | Full public HTTPS URL that forwards to the bot's `/webhook` (e.g. `https://obs-web.rs.umbc.edu/webhook`); the bot registers it with WebEx exactly as written |
 | `FLASK_PORT` | Port Flask listens on (default: 8080) |
-| `AUTHORIZED_SHIFTERS` | Comma-separated emails of mods/shift leads who can use restricted commands |
+| `ADMINS` | Comma-separated emails of the admins who can use restricted commands (was `AUTHORIZED_SHIFTERS`) |
 | `SCHEDULE_COORDINATOR_EMAIL` | Email of schedule coordinator (default: coordinator@umbc.edu) |
 | `PERMANENT_SPACE_MEMBERS` | Comma-separated emails always added as members to every new session space |
 | `DST_ACTIVE` | `True`/`False` — adjusts sunrise/sunset calculations for DST (default: True) |

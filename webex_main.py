@@ -91,7 +91,7 @@ class SkyBotWebEx:
 
         # Configuration
         self.ms_mode = 'auto'  # 'auto' follows the handbook calendar (shifts.py); 'on'/'off' are manual overrides
-        self.authorized_shifters = self._load_authorized_shifters()
+        self.admins = self._load_admins()
         self.permanent_space_members = self._load_permanent_space_members()
         self.shift_calling_space_id = normalize_room_id(os.getenv("WEBEX_SHIFT_CALLING_SPACE_ID"))
         self.shift_trading_space_id = normalize_room_id(os.getenv("WEBEX_SHIFT_TRADING_SPACE_ID"))
@@ -108,10 +108,10 @@ class SkyBotWebEx:
         self._read_config()
         print("SkyBot WebEx initialized")
 
-    def _load_authorized_shifters(self) -> list:
-        """Load list of authorized shifter emails."""
-        shifters_str = os.getenv("AUTHORIZED_SHIFTERS", "")
-        return [e.strip() for e in shifters_str.split(",") if e.strip()]
+    def _load_admins(self) -> list:
+        """Load list of admin emails."""
+        admins_str = os.getenv("ADMINS", "")
+        return [e.strip() for e in admins_str.split(",") if e.strip()]
 
     def _load_permanent_space_members(self) -> list:
         """Load list of emails always added to new session spaces."""
@@ -193,7 +193,7 @@ class SkyBotWebEx:
         try:
             self.client.send_message(
                 room_id,
-                f"Sorry, `{cmd}` ran into an error: {reason}\nA shifter can find the details in the service log.",
+                f"Sorry, `{cmd}` ran into an error: {reason}\nAn admin can find the details in the service log.",
                 parent_id=parent_id
             )
         except Exception:
@@ -207,8 +207,8 @@ class SkyBotWebEx:
             self._cmd_ping(room_id, parent_id)
         elif cmd == 'help':
             self._cmd_help(room_id, parent_id)
-        elif cmd in ('help shifters', 'help shifter'):
-            self._cmd_help(room_id, parent_id, shifters=True)
+        elif cmd in ('help admins', 'help admin'):
+            self._cmd_help(room_id, parent_id, admins=True)
         elif cmd == 'graph':
             self._cmd_graph(room_id, parent_id)
         elif cmd == 'details':
@@ -229,39 +229,39 @@ class SkyBotWebEx:
         elif cmd == 'drop' or cmd.startswith('drop '):
             self._cmd_drop_shift(room_id, cmd, person_email, parent_id)
 
-        # Shifter-only commands
+        # Admin-only commands
         elif cmd == 'check sessions':
-            if self._check_shifter(person_email, room_id, parent_id):
+            if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_check_sessions(room_id, parent_id)
         elif cmd.startswith('create session'):
-            if self._check_shifter(person_email, room_id, parent_id):
+            if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_create_session(room_id, cmd, parent_id)
         elif cmd == 'cancel':
-            if self._check_shifter(person_email, room_id, parent_id):
+            if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_cancel(room_id, parent_id)
         elif cmd == 'uncancel':
-            if self._check_shifter(person_email, room_id, parent_id):
+            if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_uncancel(room_id, parent_id)
         elif cmd in ('enable ms', 'disable ms', 'auto ms'):
-            if self._check_shifter(person_email, room_id, parent_id):
+            if self._check_admin(person_email, room_id, parent_id):
                 modes = {'enable ms': 'on', 'disable ms': 'off', 'auto ms': 'auto'}
                 self._cmd_set_ms(room_id, modes[cmd], parent_id)
         elif cmd.startswith('schedule'):
-            if self._check_shifter(person_email, room_id, parent_id):
+            if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_schedule(room_id, cmd, person_email, parent_id)
         elif cmd.startswith('link session'):
-            if self._check_shifter(person_email, room_id, parent_id):
+            if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_link_session(room_id, raw, parent_id)
         elif cmd.startswith('event'):
-            if self._check_shifter(person_email, room_id, parent_id):
+            if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_event(room_id, raw, parent_id)
         else:
             return False
         return True
 
-    def _check_shifter(self, email: str, room_id: str, parent_id: str = None) -> bool:
+    def _check_admin(self, email: str, room_id: str, parent_id: str = None) -> bool:
         """Check if user is authorized and send error if not."""
-        if self.client.is_authorized(email, self.authorized_shifters):
+        if self.client.is_authorized(email, self.admins):
             return True
         self.client.send_message(room_id, "You do not have permission to use this command.", parent_id=parent_id)
         return False
@@ -287,12 +287,12 @@ class SkyBotWebEx:
         hostname = socket.getfqdn(socket.gethostname())
         self.client.send_message(room_id, f"O lord, he runnin on {hostname}", parent_id=parent_id)
 
-    def _cmd_help(self, room_id: str, parent_id: str = None, shifters: bool = False):
-        """Handle help (everyone) and help shifters (authorized-only commands)."""
-        if shifters:
+    def _cmd_help(self, room_id: str, parent_id: str = None, admins: bool = False):
+        """Handle help (everyone) and help admins (admin-only commands)."""
+        if admins:
             help_md = (
-                "**skyBot - Shifter commands**\n"
-                "These only work for authorized shifters. Dates are YYYY-MM-DD.\n\n"
+                "**skyBot - Admin commands**\n"
+                "These only work for admins. Dates are YYYY-MM-DD.\n\n"
                 "**Sessions**\n"
                 "- `check sessions` - Run the weather check now for tonight and the next two nights\n"
                 "- `create session YYYY-MM-DD` - Make a session space by hand (today through two days out)\n"
@@ -301,7 +301,7 @@ class SkyBotWebEx:
                 "- `schedule mon ES1 username` - Change the repeating weekly schedule (day, shift, UMBC username)\n"
                 "- `trade YYYY-MM-DD SHIFT email` - Move any shift to someone else, even if it isn't yours\n"
                 "- `drop YYYY-MM-DD SHIFT` - Open up any shift and ask for coverage\n"
-                "- Every shift change is logged and sent to the other authorized shifters as a direct message.\n"
+                "- Every shift change is logged and sent to the other admins as a direct message.\n"
                 "- `auto ms` - Midnight shifts follow the handbook calendar (the default: late October to late March)\n"
                 "- `enable ms` / `disable ms` - Force midnight shifts on or off for every night (undo with `auto ms`)\n\n"
                 "**Events and recovery**\n"
@@ -325,14 +325,14 @@ class SkyBotWebEx:
                 "- `graph` - Weather graph for the next 48 hours\n\n"
                 "**Sessions and shifts**\n"
                 "- `sessions` - Which upcoming nights are GO, cancelled, or still pending\n"
-                "- `roster` - Who the authorized shifters and operators are (usernames)\n"
+                "- `roster` - Who the admins and operators are (usernames)\n"
                 f"- `claim {tomorrow} GS1` - Take a shift that has no operator yet\n"
                 f"- `trade {tomorrow} GS1 name@umbc.edu` - Give your own shift to someone else\n"
                 f"- `drop {tomorrow} GS1` - Give up your shift and ask for coverage\n\n"
                 "Shifts: ES = Evening Shift, MS = Midnight Shift, GS = Graveyard Shift, each with a 1 and a 2 "
                 "(ES1, ES2, MS1, MS2, GS1, GS2). Dates are YYYY-MM-DD, "
                 "and `claim`, `trade` and `drop` work for tonight and the next two nights. "
-                "Operators and shifters can claim a shift; `roster` shows who they are. Nobody can hold both shifts of a pair (ES1 and ES2, MS1 and MS2, GS1 and GS2) on the same night, because they overlap.\n\n"
+                "Operators and admins can claim a shift; `roster` shows who they are. Nobody can hold both shifts of a pair (ES1 and ES2, MS1 and MS2, GS1 and GS2) on the same night, because they overlap.\n\n"
                 "**Shift hours**\n"
                 "Shift hours change through the year as the nights get longer and shorter, and the long winter nights "
                 "(late October to late March) add the two Midnight shifts. Each session space shows that night's hours next to every shift, "
@@ -344,7 +344,7 @@ class SkyBotWebEx:
                 "**Other**\n"
                 "- `ping` - Check that skyBot is awake\n"
                 "- `help` - Show this message\n"
-                "- `help shifters` - Commands for authorized shifters\n\n"
+                "- `help admins` - Commands for admins\n\n"
                 "Full documentation: https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md\n"
             )
         self.client.send_message(room_id, help_md, markdown=help_md, parent_id=parent_id)
@@ -368,8 +368,8 @@ class SkyBotWebEx:
         self.client.send_message(room_id, details, details, parent_id=parent_id)
 
     def _cmd_roster(self, room_id: str, parent_id: str = None):
-        """Handle roster command - usernames of authorized shifters and operators."""
-        shifters = sorted({e.split('@')[0].lower() for e in self.authorized_shifters})
+        """Handle roster command - usernames of admins and operators."""
+        admins = sorted({e.split('@')[0].lower() for e in self.admins})
         operators = set()
         try:
             with open(self.operators_path) as f:
@@ -381,7 +381,7 @@ class SkyBotWebEx:
         def section(title, names):
             return f"**{title}** ({len(names)})\n{', '.join(names) if names else 'none'}"
 
-        msg = section("Authorized shifters", shifters) + "\n\n" + section("Operators on the roster", operators)
+        msg = section("Admins", admins) + "\n\n" + section("Operators on the roster", operators)
         self.client.send_message(room_id, msg, markdown=msg, parent_id=parent_id)
 
     def _cmd_sessions(self, room_id: str, parent_id: str = None):
@@ -890,8 +890,8 @@ class SkyBotWebEx:
 
     def _can_work_shifts(self, email: str) -> bool:
         """True for operators listed in operators.csv (re-read each time so edits apply
-        immediately) and for authorized shifters."""
-        if self.client.is_authorized(email, self.authorized_shifters):
+        immediately) and for admins."""
+        if self.client.is_authorized(email, self.admins):
             return True
         try:
             with open(self.operators_path) as f:
@@ -1061,7 +1061,7 @@ class SkyBotWebEx:
 
     def _record_change(self, action: str, when: str, shift: str, old: str, new: str, by: str,
                        label: str = None):
-        """Append a shift change to shift_changes.csv and DM the other authorized shifters.
+        """Append a shift change to shift_changes.csv and DM the other admins.
         '1' (open) is recorded as blank. Never lets a problem here break the calling command."""
         try:
             old, new = ('' if e == '1' else e for e in (old, new))
@@ -1078,7 +1078,7 @@ class SkyBotWebEx:
                 text = f"⚠️ **Coverage needed**: {label} on {when}. {old} gave up the shift (by {by})."
             else:
                 text = f"**Shift {action}**: {label} on {when}. {old or '(open)'} -> {new or '(open)'} (by {by})."
-            for email in self.authorized_shifters:
+            for email in self.admins:
                 if email.lower() == by.lower():
                     continue  # they just made the change and got the confirmation
                 try:
@@ -1090,7 +1090,7 @@ class SkyBotWebEx:
 
     @_with_session_lock
     def _cmd_trade_shift(self, room_id: str, cmd: str, person_email: str, parent_id: str = None):
-        """Handle trade YYYY-MM-DD SHIFT new_email. Allowed for the shift's owner or an authorized shifter."""
+        """Handle trade YYYY-MM-DD SHIFT new_email. Allowed for the shift's owner or an admin."""
         parts = cmd.split()
         if len(parts) != 4:
             self.client.send_message(
@@ -1106,8 +1106,8 @@ class SkyBotWebEx:
         target_date, shift_name, shift_index, space_id = resolved
 
         current_email = self._schedule_for(target_date)[shift_index][1].lower()
-        is_moderator = self.client.is_authorized(person_email, self.authorized_shifters)
-        if current_email != person_email.lower() and not is_moderator:
+        is_admin = self.client.is_authorized(person_email, self.admins)
+        if current_email != person_email.lower() and not is_admin:
             if current_email == '1':
                 msg = f"{shift_name} on {target_date} is open. Claim it with: claim {target_date} {shift_name}"
             else:
@@ -1128,7 +1128,7 @@ class SkyBotWebEx:
         if not self._can_work_shifts(new_email):
             self.client.send_message(
                 room_id,
-                f"{new_email} is not an operator or shifter (see `roster`), so they can't be assigned a shift.",
+                f"{new_email} is not an operator or admin (see `roster`), so they can't be assigned a shift.",
                 parent_id=parent_id
             )
             return
@@ -1141,7 +1141,7 @@ class SkyBotWebEx:
     @_with_session_lock
     def _cmd_drop_shift(self, room_id: str, cmd: str, person_email: str, parent_id: str = None):
         """Handle drop YYYY-MM-DD SHIFT - give up a shift so coverage gets found.
-        Allowed for the shift's owner or an authorized shifter."""
+        Allowed for the shift's owner or an admin."""
         parts = cmd.split()
         if len(parts) != 3:
             self.client.send_message(
@@ -1160,7 +1160,7 @@ class SkyBotWebEx:
                 room_id, f"{shift_name} on {target_date} is already open.", parent_id=parent_id
             )
             return
-        if current_email != person_email.lower() and not self.client.is_authorized(person_email, self.authorized_shifters):
+        if current_email != person_email.lower() and not self.client.is_authorized(person_email, self.admins):
             self.client.send_message(
                 room_id, f"You are not scheduled for {shift_name} on {target_date}.", parent_id=parent_id
             )
@@ -1173,7 +1173,7 @@ class SkyBotWebEx:
 
     @_with_session_lock
     def _cmd_claim_shift(self, room_id: str, cmd: str, person_email: str, parent_id: str = None):
-        """Handle claim YYYY-MM-DD SHIFT - any listed operator or authorized shifter can take an open shift."""
+        """Handle claim YYYY-MM-DD SHIFT - any listed operator or admin can take an open shift."""
         parts = cmd.split()
         if len(parts) != 3:
             self.client.send_message(
@@ -1184,7 +1184,7 @@ class SkyBotWebEx:
         if not self._can_work_shifts(person_email):
             self.client.send_message(
                 room_id,
-                "Only operators and shifters can claim shifts (see `roster`). Ask a shifter to add you to the operator list.",
+                "Only operators and admins can claim shifts (see `roster`). Ask an admin to add you to the operator list.",
                 parent_id=parent_id
             )
             return

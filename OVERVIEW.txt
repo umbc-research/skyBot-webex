@@ -90,7 +90,7 @@ CONFIGURATION
     WEBEX_SHIFT_CALLING_SPACE_ID - "Shift Calling" space for daily check announcements
     WEBEX_SHIFT_TRADING_SPACE_ID - Space for shift rosters and trading
     WEBHOOK_URL                  - Public HTTPS URL WebEx sends events to
-    AUTHORIZED_SHIFTERS          - Emails allowed to use privileged commands
+    ADMINS                       - Emails allowed to use admin commands
     SCHEDULE_COORDINATOR_EMAIL   - Pinged on session uncancel
 
 .env.example
@@ -112,7 +112,7 @@ Three automated jobs run via APScheduler (set up in webex_main.py):
     Checks weather for tonight and the next two nights, creates session spaces
     for clear nights, posts status summary to the Shift Calling space.
     Auto-cancels day-of sessions (and weekend sessions from Friday on) on bad weather.
-    Authorized shifters can run the same check with `check sessions` in WebEx.
+    Admins can run the same check with `check sessions` in WebEx.
 
   15:05 UTC daily - obs_sess_check()
     Re-checks weather for tonight. Posts updated forecast to session space.

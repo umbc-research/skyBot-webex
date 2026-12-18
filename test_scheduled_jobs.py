@@ -113,7 +113,7 @@ def make_bot(today, clear):
     bot.shift_overrides = {}
     bot.shift_log_path = os.path.join(tempfile.mkdtemp(), "shift_log.csv")
     bot.changes_path = os.path.join(tempfile.mkdtemp(), "shift_changes.csv")
-    bot.authorized_shifters = []
+    bot.admins = []
     bot.ms_mode = "off"
     bot.sr = types.SimpleNamespace(getSchedule=lambda weekday: [("ES1", "op1@umbc.edu")] + [("X", "1")] * 5)
     bot._create_session_thread = lambda day, wc: "NEWSPACE"
@@ -298,7 +298,7 @@ def _trade_bot():
         getSchedule=lambda weekday: [("ES1", "op1@umbc.edu")] + [("X", "1")] * 5
     )
     bot.ms_mode = "off"
-    bot.authorized_shifters = ["mod@umbc.edu"]
+    bot.admins = ["mod@umbc.edu"]
     bot.state.set_session_for_day(1, parent_id="SPACE1")
     bot.operators_path = os.path.join(tempfile.mkdtemp(), "operators.csv")
     with open(bot.operators_path, "w") as f:
@@ -326,13 +326,13 @@ def test_claim_open_shift():
     bot.client.sent.clear()
     bot.handle_message("ROOM", "claim 2026-07-08 GS1", "stranger@umbc.edu")
     assert bot._schedule_for(WED)[4][1] == "1"
-    assert any("Only operators and shifters" in t for room, t in bot.client.sent)
+    assert any("Only operators and admins" in t for room, t in bot.client.sent)
     bot.handle_message("ROOM", "claim 2026-07-08 GS1", "OTHER@umbc.edu")
     assert bot._schedule_for(WED)[4][1] == "other@umbc.edu"
     bot.shift_overrides.pop((WED, 4))
     bot._save_overrides()
 
-    # An authorized shifter who is not in operators.csv can claim too
+    # An admin who is not in operators.csv can claim too
     bot.handle_message("ROOM", "claim 2026-07-08 GS2", "mod@umbc.edu")
     assert bot._schedule_for(WED)[5][1] == "mod@umbc.edu"
     bot.shift_overrides.pop((WED, 5))
@@ -361,19 +361,19 @@ def test_trade_permissions():
     assert any("not scheduled" in t for t in texts) and any("claim 2026-07-08 ES2" in t for t in texts)
     assert bot._schedule_for(WED)[0][1] == "op1@umbc.edu"
 
-    # Owner (not a shifter) can trade their own shift; old holder leaves the space
+    # Owner (not an admin) can trade their own shift; old holder leaves the space
     bot.handle_message("ROOM", "trade 2026-07-08 ES1 x@umbc.edu", "op1@umbc.edu")
     assert bot._schedule_for(WED)[0][1] == "x@umbc.edu"
     assert ("remove", "SPACE1", "op1@umbc.edu") in bot.client.members
     assert ("add", "SPACE1", "x@umbc.edu") in bot.client.members
 
-    # Trade target must be an operator, even for a shifter
+    # Trade target must be an operator, even for an admin
     bot.client.sent.clear()
     bot.handle_message("ROOM", "trade 2026-07-08 GS1 nobody@umbc.edu", "mod@umbc.edu")
     assert bot._schedule_for(WED)[4][1] == "1"
-    assert any("not an operator or shifter" in t for room, t in bot.client.sent)
+    assert any("not an operator or admin" in t for room, t in bot.client.sent)
 
-    # Shifter can assign an open shift directly
+    # Admin can assign an open shift directly
     bot.handle_message("ROOM", "trade 2026-07-08 GS1 y@umbc.edu", "mod@umbc.edu")
     assert bot._schedule_for(WED)[4][1] == "y@umbc.edu"
 
@@ -429,7 +429,7 @@ def test_command_logging_and_details():
     import io
 
     bot = make_bot(WED, clear=True)
-    bot.authorized_shifters = []
+    bot.admins = []
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         bot.handle_message("ROOM1", "skyBot details", "me@umbc.edu")
@@ -465,18 +465,18 @@ def test_command_logging_and_details():
 def test_help_messages():
     bot = make_bot(WED, clear=True)
     bot.handle_message("R", "help", "a@umbc.edu")
-    bot.handle_message("R", "skyBot help shifters", "a@umbc.edu")
-    general, shifters = (t for room, t in bot.client.sent)
+    bot.handle_message("R", "skyBot help admins", "a@umbc.edu")
+    general, admins = (t for room, t in bot.client.sent)
 
     assert "drive.google.com/file/d/1G1tbS53TBHvr76NuH4n1vADuXVu-dCDg" in general, "handbook link"
     assert "https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md" in general, "wiki link"
-    for cmd in ("`details`", "`graph`", "`sessions`", "`roster`", "`claim ", "`trade ", "`ping`", "`help shifters`"):
+    for cmd in ("`details`", "`graph`", "`sessions`", "`roster`", "`claim ", "`trade ", "`ping`", "`help admins`"):
         assert cmd in general, cmd
-    assert "check sessions" not in general and "link session" not in general, "shifter commands stay out of the general help"
-    assert "https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md" in shifters, "wiki link"
+    assert "check sessions" not in general and "link session" not in general, "admin commands stay out of the general help"
+    assert "https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md" in admins, "wiki link"
     for cmd in ("`check sessions`", "`cancel`", "`schedule ", "`auto ms`", "`enable ms`", "`event add", "`link session"):
-        assert cmd in shifters, cmd
-    assert all(len(t.encode()) < 7000 for t in (general, shifters)), "must fit in one WebEx message"
+        assert cmd in admins, cmd
+    assert all(len(t.encode()) < 7000 for t in (general, admins)), "must fit in one WebEx message"
 
 
 def test_shift_hours_table():
@@ -545,7 +545,7 @@ def test_auto_midnight_shifts_and_hours():
 
     # Manual overrides win; auto restores the default
     bot._write_config = lambda: None
-    bot.authorized_shifters = ["me@umbc.edu"]
+    bot.admins = ["me@umbc.edu"]
     bot.handle_message("R", "disable ms", "me@umbc.edu")
     assert bot.ms_mode == "off" and not bot._ms_active(winter)
     bot.handle_message("R", "enable ms", "me@umbc.edu")
@@ -558,17 +558,17 @@ def test_auto_midnight_shifts_and_hours():
 
 def test_roster_command():
     bot = make_bot(WED, clear=True)
-    bot.authorized_shifters = ["Zed@umbc.edu", "amy@umbc.edu", "zed@umbc.edu"]
+    bot.admins = ["Zed@umbc.edu", "amy@umbc.edu", "zed@umbc.edu"]
     bot.operators_path = os.path.join(tempfile.mkdtemp(), "operators.csv")
     with open(bot.operators_path, "w") as f:
         f.write("solson1,solson1@umbc.edu\nbroslin1,broslin1@umbc.edu\n\n")
     bot.handle_message("R", "roster", "anyone@umbc.edu")
     text = bot.client.sent[-1][1]
-    assert "**Authorized shifters** (2)\namy, zed" in text, text
+    assert "**Admins** (2)\namy, zed" in text, text
     assert "**Operators on the roster** (2)\nbroslin1, solson1" in text, text
     assert "@" not in text, "usernames only, no emails"
 
-    bot.authorized_shifters = []
+    bot.admins = []
     bot.operators_path = "/nonexistent/operators.csv"
     bot.handle_message("R", "roster", "anyone@umbc.edu")
     assert "(0)\nnone" in bot.client.sent[-1][1]
@@ -583,7 +583,7 @@ def _changes(bot):
 def test_drop_logs_and_emails():
     bot = _trade_bot()
     bot.shift_trading_space_id = "TRADE"
-    bot.authorized_shifters = ["mod@umbc.edu", "other-mod@umbc.edu"]
+    bot.admins = ["mod@umbc.edu", "other-mod@umbc.edu"]
     bot.client.mention_person = lambda e: f"@{e}"
 
     # A stranger can't drop someone else's shift; an open shift can't be dropped
@@ -604,7 +604,7 @@ def test_drop_logs_and_emails():
     assert any("given up ES1" in t for room, t in bot.client.sent if room == "ROOM")
     assert any("Operator needed" in t for t in in_space if "Updated schedule" in t)
 
-    # Logged to the CSV and DM'd to every authorized shifter
+    # Logged to the CSV and DM'd to every admin
     row = _changes(bot)[-1]
     assert (row["when"], row["shift"], row["action"], row["old_operator"], row["new_operator"], row["by"]) == \
         ("2026-07-08", "ES1", "drop", "op1@umbc.edu", "", "op1@umbc.edu")
@@ -615,8 +615,8 @@ def test_drop_logs_and_emails():
     # Tonight's shift log reflects the open shift
     assert next(r for r in _log_rows(bot) if r["shift"] == "ES1")["outcome"] == "unfilled"
 
-    # Claim and trade are logged and DM'd too; a shifter can drop anyone's shift, and the
-    # shifter who made the change is not DM'd about it
+    # Claim and trade are logged and DM'd too; an admin can drop anyone's shift, and the
+    # admin who made the change is not DM'd about it
     bot.client.dms.clear()
     bot.handle_message("ROOM", "claim 2026-07-08 ES1", "new@umbc.edu")
     bot.handle_message("ROOM", "trade 2026-07-08 ES1 x@umbc.edu", "new@umbc.edu")
@@ -633,7 +633,7 @@ def test_drop_logs_and_emails():
 
 def test_weekly_schedule_change_is_logged():
     bot = make_bot(WED, clear=True)
-    bot.authorized_shifters = ["a@umbc.edu"]
+    bot.admins = ["a@umbc.edu"]
     week = [[["ES1", "old@umbc.edu"]] + [["X", "1"]] * 5 for _ in range(7)]
 
     def change(cmd):
@@ -655,7 +655,7 @@ def test_weekly_schedule_change_is_logged():
 
 
 def test_no_holding_both_shifts_of_a_pair():
-    bot = _trade_bot()  # ES1 = op1@umbc.edu; everything else open; mod@umbc.edu is a shifter
+    bot = _trade_bot()  # ES1 = op1@umbc.edu; everything else open; mod@umbc.edu is an admin
     holder = lambda i: bot._schedule_for(WED)[i][1]
 
     # The holder of ES1 can't also take ES2
@@ -674,7 +674,7 @@ def test_no_holding_both_shifts_of_a_pair():
     bot.handle_message("ROOM", "claim 2026-07-08 ES2", "new@umbc.edu")
     assert holder(1) == "new@umbc.edu"
 
-    # A trade can't hand someone the partner of a shift they hold, even from a shifter
+    # A trade can't hand someone the partner of a shift they hold, even from an admin
     bot.handle_message("ROOM", "trade 2026-07-08 GS2 new@umbc.edu", "mod@umbc.edu")
     assert holder(5) == "other@umbc.edu" and "already has GS1" in bot.client.sent[-1][1]
 
@@ -774,7 +774,7 @@ def test_events_commands_and_timesheets_reminder():
 
     D = real_dt.date
     bot = make_bot(WED, clear=True)
-    bot.authorized_shifters = ["mod@umbc.edu"]
+    bot.admins = ["mod@umbc.edu"]
     bot.events = EventsManager(bot.client, "EVENTS")
     say = lambda text, who="mod@umbc.edu": bot.handle_message("R", text, who)
     cards = lambda: [att[0]["content"] for room, att in bot.client.cards if room == "EVENTS"]
@@ -807,7 +807,7 @@ def test_events_commands_and_timesheets_reminder():
     assert "actions" not in card and posted()[-1].startswith("CANCELLED: Tour")
     assert bot.client.sent[-1][1] == "Cancelled 'Tour' on 2026-09-16 in the Events space."
 
-    # bad input gets the usage text and posts nothing; non-shifters are refused
+    # bad input gets the usage text and posts nothing; non-admins are refused
     n = len(cards())
     say("event add tomorrow 18:00 Party")
     say("event")
@@ -817,7 +817,7 @@ def test_events_commands_and_timesheets_reminder():
 
     # with no Events space configured the command still confirms, without posting a card
     bot = make_bot(WED, clear=True)
-    bot.authorized_shifters = ["mod@umbc.edu"]
+    bot.admins = ["mod@umbc.edu"]
     bot.events = EventsManager(bot.client, None)
     bot.handle_message("R", "event add 2026-09-15 18:00 Open House", "mod@umbc.edu")
     assert [room for room, t in bot.client.sent] == ["R"] and bot.client.cards == []
@@ -850,7 +850,7 @@ def test_google_calendar_link_encoding():
 
 def test_link_session_keeps_space_id_case():
     bot = make_bot(WED, clear=True)
-    bot.authorized_shifters = ["mod@umbc.edu"]
+    bot.admins = ["mod@umbc.edu"]
     space = "Y2lzY29zcGFyazovL3VzL1JPT00vNjE2YTQyZTAtZmE2OS0xMWYxLWE2Y2U"  # WebEx IDs are case-sensitive
     bot.handle_message("R", f"link session 2026-07-08 {space}", "mod@umbc.edu")
     assert bot.state.get_session_for_day(1)["parent_id"] == space
@@ -861,7 +861,7 @@ def test_failed_command_tells_the_sender():
     import io
 
     bot = make_bot(WED, clear=True)
-    bot.authorized_shifters = ["mod@umbc.edu"]
+    bot.admins = ["mod@umbc.edu"]
     bot.events = EventsManager(bot.client, "EVENTS")
     real_send = bot.client.send_message
 

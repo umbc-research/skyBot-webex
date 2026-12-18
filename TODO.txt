@@ -6,10 +6,10 @@ PROGRESS UPDATE - 2026-12-17
   - Running on obs-web.rs.umbc.edu behind Apache (/webhook proxied to the bot).
   - Session spaces are now standalone (no team); BLOCKED_TEAM_IDS keeps the bot out of a team.
   - New: claim / drop / roster commands; trade open to the shift's owner; no one may hold both
-    shifts of a pair (ES1/ES2, MS1/MS2, GS1/GS2); plain-language help + `help shifters`.
+    shifts of a pair (ES1/ES2, MS1/MS2, GS1/GS2); plain-language help + `help admins`.
   - Shift hours from the handbook calendar (shifts.py); midnight shifts follow it (auto ms).
   - data/shift_log.csv (staffed / unfilled / cancelled per shift) and data/shift_changes.csv
-    (every claim/trade/drop/schedule change, also DM'd to the other authorized shifters).
+    (every claim/trade/drop/schedule change, also DM'd to the other admins).
   - Popscope removed; dead code and the shared-parent-directory import removed.
   - Google Calendar code removed (gcal_client.py, calendar mirroring, startup series). `event add|cancel`
     and the TIMESHEETS DUE reminder post to the Events space only, as Adaptive Cards with an
@@ -18,12 +18,12 @@ PROGRESS UPDATE - 2026-12-17
 PROGRESS UPDATE - 2026-08-20
 ----------------------------
   - Real operator emails populated in data/operators.csv (roster of 8).
-  - AUTHORIZED_SHIFTERS set to the 4 admins; SCHEDULE_COORDINATOR_EMAIL = vpalaci2@umbc.edu.
+  - ADMINS set to the 4 admins; SCHEDULE_COORDINATOR_EMAIL = vpalaci2@umbc.edu.
   - data/schedule.csv rebuilt from the latest GitHub schedule (origin/main).
   - "Events" space created (mimics the Discord event tab). WEBEX_EVENTS_SPACE_ID set.
   - Events: NEW events_manager.py (the Google Calendar part was removed 2026-12-17).
       * Events are for OBSERVATORY events (open house, tours, timesheets) - NOT sessions.
-      * `event add YYYY-MM-DD HH:MM[-HH:MM] <title>` (shifter-only) posts a card to the Events space.
+      * `event add YYYY-MM-DD HH:MM[-HH:MM] <title>` (admin-only) posts a card to the Events space.
       * Biweekly "TIMESHEETS DUE" reminder auto-posts every other Monday 08:00 (self-renewing).
   - "Operator needed" now posts an open-shifts callout to the Shift Trading space (no role ping).
   - Uncancel now @-mentions the coordinator (vpalaci2) to recreate the calendar shifts.
@@ -32,7 +32,7 @@ PROGRESS UPDATE - 2026-08-20
 
   Remaining (owners noted):
     - Fresh bot token + permanent hosting: ROY.
-    - Engineering/ops notification space: BACKLOG (user to set up). Email: dropped (shifters get DMs).
+    - Engineering/ops notification space: BACKLOG (user to set up). Email: dropped (admins get DMs).
 
   Later additions (2026-08-20, cont.):
     - `event cancel YYYY-MM-DD HH:MM[-HH:MM] <title>` added (mirrors `event add`).
@@ -46,7 +46,7 @@ MUST HAVE (Core Functionality)
 -------------------------------
 
 Configuration:
-  [x] Add UMBC emails to AUTHORIZED_SHIFTERS in .env
+  [x] Add UMBC emails to ADMINS in .env
   [x] Set SCHEDULE_COORDINATOR_EMAIL in .env
   [x] Migrate operators.csv/schedule.csv to UMBC emails (WebEx-specific copies in data/)
   [x] Set up "Shift Calling" space - daily check announcements post here
@@ -54,7 +54,7 @@ Configuration:
   [x] Set up "Shift Trading" space - shift roster posted here on session creation
   [x] Invite actual operators to WebEx, then populate data/operators.csv and data/schedule.csv
       with their real UMBC emails (all added to the UMBC-Observatory group; roster of 8 in data/)
-  [x] Update AUTHORIZED_SHIFTERS in .env to include all shift leads/coordinators
+  [x] Update ADMINS in .env to include all shift leads/coordinators
       (now the 4 admins: agnesy1, vpalaci2, rlolachi, roy.prouty)
   [x] Add permanent key members always added to every OS space
       (PERMANENT_SPACE_MEMBERS env var, merged into member list in _create_session_thread)
@@ -72,7 +72,7 @@ Untested Flows:
   [x] cancel command - CONFIRMED WORKING
   [x] Daily check results posted to "Shift Calling" space
   [x] Shift roster posted to "Shift Trading" space on session creation
-  [x] trade command - implemented (shifter-only, space membership changes, schedule reprint)
+  [x] trade command - implemented (admin-only, space membership changes, schedule reprint)
   [ ] Observing hours calculation - verify output is correct
   [ ] 15:05 re-check: posting weather update inside an existing session space
   [ ] uncancel command - pending Friday meeting to clarify desired behavior
@@ -87,7 +87,7 @@ Cleanup:
 SHOULD HAVE (Important but not blocking)
 -----------------------------------------
   [~] Email notifications to observatory@umbc.edu
-      DECISION (2026-12-17): no email. Shift changes DM the authorized shifters instead.
+      DECISION (2026-12-17): no email. Shift changes DM the admins instead.
   [x] Verify @mention format works in WebEx - CONFIRMED WORKING
   [x] Fix double backtick wrapping in session_manager.py and webex_main.py
 
@@ -118,7 +118,7 @@ OPEN QUESTIONS (bring to Friday meeting)
       - Should the session space be unarchived if it was archived?
       - Should skyBot re-post the operator assignments and weather update?
       - Should moderators be notified/pinged to confirm the session is back on?
-  [~] Email notifications - dropped 2026-12-17 (shifter DMs instead)
+  [~] Email notifications - dropped 2026-12-17 (admin DMs instead)
 
 
 FUTURE IMPROVEMENTS (post full deployment)
@@ -141,8 +141,8 @@ FUTURE IMPROVEMENTS (post full deployment)
   [x] Reprint schedule in session space after uncancel
   [x] Fix operators not being removed after shift trade when no other shifts that night
   [x] Fix cancel command not recognizing it's inside a session space
-  [x] Restrict trade command to authorized shifters only - SUPERSEDED: shift owners can trade their own
-  [x] Move trade command to Shifter Commands section in help text - SUPERSEDED: help / help shifters
+  [x] Restrict trade command to admins only - SUPERSEDED: shift owners can trade their own
+  [x] Move trade command to Admin Commands section in help text - SUPERSEDED: help / help admins
   [x] Add OVERVIEW.txt explaining all files and their interactions
   [x] Add .env.example template for fresh deployments
   [x] Add operators.csv template for fresh deployments
@@ -208,7 +208,7 @@ DISCORD → WEBEX FEATURE GAP AUDIT
 --- COMMANDS / BEHAVIOR ---
 
   [x] Session re-linking command (equivalent to Discord's `set thread`)
-      Implemented as `link session YYYY-MM-DD SPACE_ID` (shifter-only), sets parent_id
+      Implemented as `link session YYYY-MM-DD SPACE_ID` (admin-only), sets parent_id
       for the matching day in sessions.csv without touching is_clear/is_cancelled.
 
   [x] GO/NO-GO log file

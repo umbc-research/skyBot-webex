@@ -13,7 +13,7 @@ file-by-file overview is in [OVERVIEW.txt](OVERVIEW.txt).
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env     # then fill in the bot token, space IDs and authorized shifters
+cp .env.example .env     # then fill in the bot token, space IDs and admins
 python webex_main.py
 ```
 
