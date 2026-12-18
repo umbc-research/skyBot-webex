@@ -221,6 +221,8 @@ class SkyBotWebEx:
             self._cmd_sessions(room_id, parent_id)
         elif cmd == 'roster':
             self._cmd_roster(room_id, parent_id)
+        elif cmd == 'schedule':
+            self._cmd_schedule_view(room_id, parent_id)
 
         elif cmd.startswith('trade'):
             self._cmd_trade_shift(room_id, cmd, person_email, parent_id)
@@ -326,6 +328,7 @@ class SkyBotWebEx:
                 "**Sessions and shifts**\n"
                 "- `sessions` - Which upcoming nights are GO, cancelled, or still pending\n"
                 "- `roster` - Who the admins and operators are (usernames)\n"
+                "- `schedule` - The weekly schedule, plus any one-night changes\n"
                 f"- `claim {tomorrow} GS1` - Take a shift that has no operator yet\n"
                 f"- `trade {tomorrow} GS1 name@umbc.edu` - Give your own shift to someone else\n"
                 f"- `drop {tomorrow} GS1` - Give up your shift and ask for coverage\n\n"
@@ -382,6 +385,41 @@ class SkyBotWebEx:
             return f"**{title}** ({len(names)})\n{', '.join(names) if names else 'none'}"
 
         msg = section("Admins", admins) + "\n\n" + section("Operators on the roster", operators)
+        self.client.send_message(room_id, msg, markdown=msg, parent_id=parent_id)
+
+    def _cmd_schedule_view(self, room_id: str, parent_id: str = None):
+        """Handle the bare schedule command (anyone): the repeating weekly schedule plus any
+        one-night changes. Usernames only."""
+        today = datetime.date.today()
+        ms_active = self._ms_active(today)
+        columns = [i for i, name in enumerate(SHIFT_NAMES) if ms_active or not name.startswith('MS')]
+        username = lambda entry: 'open' if entry[1] == '1' else entry[0]
+
+        rows = [[SHIFT_NAMES[i] for i in columns]]
+        for d in range(7):
+            rows.append([username(self.sr.schedule[d][i]) for i in columns])
+        widths = [max(len(row[c]) for row in rows) + 2 for c in range(len(columns))]
+        grid = ["     " + "".join(cell.ljust(w) for cell, w in zip(rows[0], widths)).rstrip()]
+        for d in range(7):
+            grid.append(f"{DAY_NAMES[d]:<5}" + "".join(cell.ljust(w) for cell, w in zip(rows[d + 1], widths)).rstrip())
+
+        changes = []
+        for (date, i), email in sorted(self.shift_overrides.items()):
+            if date < today or i not in columns:
+                continue
+            now = 'open' if email == '1' else email.split('@')[0]
+            weekly = username(self.sr.schedule[date.weekday()][i])
+            if now != weekly:
+                changes.append(f"- {date} {SHIFT_NAMES[i]}: {now} (weekly: {weekly})")
+
+        msg = "\n".join([
+            "**Weekly schedule** (repeats every week)",
+            "```text", *grid, "```",
+            "**Changes for specific nights**",
+            *(changes or ["No one-night changes right now."]),
+            "",
+            "Change a single night with `claim`, `trade` or `drop` (see `help`). Admins change the weekly schedule.",
+        ])
         self.client.send_message(room_id, msg, markdown=msg, parent_id=parent_id)
 
     def _cmd_sessions(self, room_id: str, parent_id: str = None):

@@ -229,6 +229,7 @@ Y2lzY29zcGFyazov...,2026-06-29,1,0   ← day 1 (today)
 | `details` | Posts cloud cover tables (18:00–05:00) for the next 3 nights as one message |
 | `details today` | Same but only tonight |
 | `details extended` | Cloud cover 18:00–10:00 (includes morning hours) |
+| `schedule` | Shows the repeating weekly schedule as a grid of usernames (MS columns only while midnight shifts run) plus any one-night changes from `claim`/`trade`/`drop`; anyone can run it. Editing the schedule stays admin-only (`schedule DAY SHIFT USERNAME`) |
 | `roster` | Lists the usernames of admins and of operators in operators.csv (anyone can run it) |
 | `sessions` | Lists session status (GO/Cancelled/Pending/None) for today + next 3 days |
 

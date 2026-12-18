@@ -893,6 +893,51 @@ def test_failed_command_tells_the_sender():
         assert "down" in str(e)
 
 
+def test_schedule_view_for_everyone():
+    D = real_dt.date
+    bot = make_bot(WED, clear=True)
+    bot.admins = ["mod@umbc.edu"]
+    week = [[["broslin1", "broslin1@umbc.edu"], ["jasonf4", "jasonf4@umbc.edu"], ["1", "1"],
+             ["1", "1"], ["solson1", "solson1@umbc.edu"], ["1", "1"]] for _ in range(7)]
+    week[2][4] = ["c305", "c305@umbc.edu"]  # Wednesday GS1
+    bot.sr = types.SimpleNamespace(schedule=week, getSchedule=lambda wd: week[wd],
+                                   changeSchedule=lambda cmd: "Shift successfully set")
+
+    # Anyone can view; midnight shifts are hidden while they aren't running
+    bot.ms_mode = "off"
+    bot.handle_message("R", "schedule", "student@umbc.edu")
+    text = bot.client.sent[-1][1]
+    assert "do not have permission" not in text and "@" not in text
+    lines = text.splitlines()
+    header = next(l for l in lines if "ES1" in l and "GS2" in l)
+    assert header.split() == ["ES1", "ES2", "GS1", "GS2"]
+    wed = next(l for l in lines if l.startswith("Wed"))
+    assert wed.split() == ["Wed", "broslin1", "jasonf4", "c305", "open"]
+    assert "No one-night changes right now." in text
+
+    # Midnight columns appear when they run
+    bot.ms_mode = "on"
+    bot.handle_message("R", "schedule", "student@umbc.edu")
+    assert next(l for l in bot.client.sent[-1][1].splitlines() if l.startswith("Mon")).split() == [
+        "Mon", "broslin1", "jasonf4", "open", "open", "solson1", "open"]
+
+    # One-night changes show only when they differ from the weekly schedule; past ones are skipped
+    bot.shift_overrides = {(D(2026, 7, 9), 4): "new@umbc.edu", (D(2026, 7, 9), 1): "jasonf4@umbc.edu",
+                           (D(2026, 7, 1), 4): "old@umbc.edu"}
+    bot.handle_message("R", "schedule", "student@umbc.edu")
+    text = bot.client.sent[-1][1]
+    assert "- 2026-07-09 GS1: new (weekly: solson1)" in text
+    assert "ES2" not in text.split("**Changes for specific nights**")[1], "unchanged shift isn't a change"
+    assert "2026-07-01" not in text
+
+    # Editing the schedule is still admin-only
+    n = len(bot.client.sent)
+    bot.handle_message("R", "schedule mon ES1 student", "student@umbc.edu")
+    assert "do not have permission" in bot.client.sent[-1][1]
+    bot.handle_message("R", "schedule mon ES1 student", "mod@umbc.edu")
+    assert "Shift successfully set" in bot.client.sent[-1][1] and len(bot.client.sent) == n + 2
+
+
 def test_schedule_change_updates_memory():
     # changeSchedule() must update self.schedule in-memory, not just the CSV on
     # disk, or a running bot keeps using the old assignment until restarted.
@@ -954,6 +999,7 @@ if __name__ == "__main__":
     test_command_logging_and_details()
     test_help_messages()
     test_roster_command()
+    test_schedule_view_for_everyone()
     test_drop_logs_and_emails()
     test_no_holding_both_shifts_of_a_pair()
     test_weekly_schedule_pair_check()
