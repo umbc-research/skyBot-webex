@@ -285,6 +285,24 @@ def test_blocked_team_guard():
     assert c.find_space_by_title("Obs Ses 2026-07-08") == "OK", "must not adopt a blocked-team space"
 
 
+def test_create_space_in_obs_team():
+    from webex_client import WebExClient
+
+    created = []
+    api = types.SimpleNamespace(
+        rooms=types.SimpleNamespace(create=lambda **kw: created.append(kw) or types.SimpleNamespace(id="R"))
+    )
+    c = WebExClient.__new__(WebExClient)
+    c.api, c.obs_team_id = api, "TEAM"
+    assert c.create_space("Obs Ses 2026-07-08") == "R"
+    c.obs_team_id = None
+    c.create_space("Obs Ses 2026-07-09")
+    assert created == [
+        {"title": "Obs Ses 2026-07-08", "teamId": "TEAM"},
+        {"title": "Obs Ses 2026-07-09"},
+    ]
+
+
 def test_normalize_room_id():
     from webex_client import normalize_room_id
 
@@ -1112,6 +1130,7 @@ if __name__ == "__main__":
     test_permanent_space_members_added()
     test_shift_trading_failure_keeps_session_space()
     test_blocked_team_guard()
+    test_create_space_in_obs_team()
     test_normalize_room_id()
     test_claim_open_shift()
     test_trade_permissions()

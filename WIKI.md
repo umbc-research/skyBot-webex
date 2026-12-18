@@ -143,7 +143,7 @@ WebEx messages can't recur natively, so the weekly cron job posts each occurrenc
 3. If clear: `_create_session_thread(day, wc)` is called.
    - Looks up that night's shift schedule from its cycle's schedule via `ScheduleReader.getSchedule(weekday)`.
    - Builds operator message with `<@personEmail:x@umbc.edu>` mentions.
-   - Creates a new WebEx Space titled `Obs Ses YYYY-MM-DD` as a standalone space (not inside any team).
+   - Creates a new WebEx Space titled `Obs Ses YYYY-MM-DD` inside the team set by `WEBEX_OBS_TEAM_ID` (standalone if unset).
    - Adds each scheduled operator as a space member.
    - Posts operator assignments.
    - Posts initial weather forecast (`ccForecast`).
@@ -393,6 +393,7 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | `WEBEX_SHIFT_CALLING_SPACE_ID` | "Shift Calling" space: daily check summaries and evening check status posts |
 | `WEBEX_SHIFT_TRADING_SPACE_ID` | Space where shift rosters are posted when a session space is created |
 | `WEBEX_EVENTS_SPACE_ID` | "Events" space for observatory event cards (open house, tours, timesheets); cards skipped if unset |
+| `WEBEX_OBS_TEAM_ID` | Team every `Obs Ses` space is created in (the bot must be a member of it); session spaces are standalone if unset |
 | `BLOCKED_TEAM_IDS` | Comma-separated team IDs the bot must never write to (posts to spaces in those teams are skipped and logged; those spaces are never adopted) |
 | `WEBHOOK_URL` | Full public HTTPS URL that forwards to the bot's `/webhook` (e.g. `https://obs-web.rs.umbc.edu/webhook`); the bot registers it with WebEx exactly as written |
 | `FLASK_PORT` | Port Flask listens on (default: 8080) |
@@ -537,7 +538,7 @@ In group spaces, WebEx strips the @mention from the message text before deliveri
 ### Session spaces are real spaces, not threads
 
 Unlike Discord (which used forum threads), each observing session gets a full independent WebEx Space. This means:
-- The bot never creates spaces inside a team. Teams listed in `BLOCKED_TEAM_IDS` are also never posted to or adopted from; messages to spaces in those teams are skipped and logged.
+- Session spaces are created inside the team in `WEBEX_OBS_TEAM_ID` (standalone if unset). Teams listed in `BLOCKED_TEAM_IDS` are also never posted to or adopted from; messages to spaces in those teams are skipped and logged.
 - Space IDs (not message IDs) are stored in `sessions.csv`.
 - `cancel` and `uncancel` identify the session by matching `room_id` (where the message was sent) against stored space IDs.
 

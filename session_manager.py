@@ -28,7 +28,7 @@ class SessionManager:
         operator_emails: List[str]
     ) -> str:
         """
-        Create a new private space (outside any team) for an observing session.
+        Create a new space for an observing session (inside the observing team if configured).
 
         Args:
             date: The date of the observing session

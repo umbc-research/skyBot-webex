@@ -42,6 +42,8 @@ class WebExClient:
         self.blocked_team_ids = {
             t.strip() for t in os.getenv("BLOCKED_TEAM_IDS", "").split(",") if t.strip()
         }
+        # Team that every observing session space is created in (optional)
+        self.obs_team_id = os.getenv("WEBEX_OBS_TEAM_ID", "").strip() or None
         self._room_blocked = {}
         self._init_bot_info()
 
@@ -118,8 +120,11 @@ class WebExClient:
     # === Space Operations ===
 
     def create_space(self, title: str) -> str:
-        """Create a new space (not inside any team). Returns the Space ID."""
-        return self.api.rooms.create(title=title).id
+        """Create a new space, inside the observing team if WEBEX_OBS_TEAM_ID is set. Returns the Space ID."""
+        kwargs = {"title": title}
+        if self.obs_team_id:
+            kwargs["teamId"] = self.obs_team_id
+        return self.api.rooms.create(**kwargs).id
 
     def find_space_by_title(self, title: str) -> Optional[str]:
         """Return the ID of the space with this exact title (ignoring blocked teams), or None."""
