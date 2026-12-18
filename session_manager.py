@@ -1,8 +1,7 @@
 """
 Session Manager for SkyBot WebEx
 
-Manages observing session threads within a single WebEx Space.
-Each night gets a parent message, with updates posted as threaded replies.
+Creates one WebEx space per observing night and posts status updates to it.
 """
 
 import datetime
@@ -11,20 +10,12 @@ from webex_client import WebExClient
 
 
 class SessionManager:
-    """Manages observing session threads within a single WebEx Space."""
+    """Creates and updates the per-night observing session spaces."""
 
     DATE_FORMAT = "%Y-%m-%d"
 
-    def __init__(self, client: WebExClient, space_id: str):
-        """
-        Initialize the session manager.
-
-        Args:
-            client: WebEx client instance
-            space_id: ID of the "Observing Nights" Space
-        """
+    def __init__(self, client: WebExClient):
         self.client = client
-        self.space_id = space_id
 
     @classmethod
     def space_title(cls, date: datetime.date) -> str:

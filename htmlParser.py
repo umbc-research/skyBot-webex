@@ -32,7 +32,7 @@ def get_clearoutside_forecast():
         days = soup.find_all("div", class_="fc_day")
 
         full_values = []
-        for day_index, day in enumerate(days):
+        for day in days:
             detail_rows = day.find_all("div", class_="fc_detail_row")
             for row in detail_rows:
                 label = row.find("span", class_="fc_detail_label")

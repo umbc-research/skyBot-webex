@@ -7,10 +7,7 @@
 import dotenv
 import datetime
 import math
-import os
 from htmlParser import get_noaa_forecast, get_clearoutside_forecast, generateCCList, generateTimeList, generateTempList
-
-DST_ACTIVE = os.getenv("DST_ACTIVE", "True").lower() == "true"
 
 class WeatherCompiler:
     def __init__(self):
@@ -20,7 +17,7 @@ class WeatherCompiler:
         self.ccList = generateCCList()
         self.timeList = generateTimeList()
         self.noaa_times, self.noaa_cloud = get_noaa_forecast()
-        self.co_times, self.co_cloud = get_clearoutside_forecast()
+        _, self.co_cloud = get_clearoutside_forecast()
 
     # Helper functions for the sunrise calculation
     def calculate_julian_day(self, year, month, day):
@@ -211,7 +208,6 @@ class WeatherCompiler:
         result = [f"{target_date.strftime('%A, %Y-%m-%d')}", "Time   | NOAA  | Temp   | ClearOutside"]
 
         now = datetime.datetime.now()
-        today = datetime.date.today()
 
         # Determine cutoff behavior
         if day == 1:
@@ -270,61 +266,6 @@ class WeatherCompiler:
 
         return "```\n" + "\n".join(result) + "\n```"
 
-
-
-            
-    def getHelp(self): #returns info on what skyBot can do
-        help = "git: https://github.com/outyprouty/skyBot\n"
-        help += "General: `skyBot` uses NOAA to gather some sky data and organize it for 'easy' viewing.\n\n"
-
-
-        help += "`Automatic Actions`\n `Daily Checks` : Everyday at 12:05 skyBot will check the average cloud cover for the next three nights\n"
-        help += "It will send a summary of the results into the 'shift-calling' channel and create observing session threads if the night is clear\n"
-        help += "`Obs Session Check` : Everyday at 15:05 if an obs session is scheduled for that night skyBot will check the cloud cover again and report if its still clear or not\n"
-        help += "What does a clear observing session mean? NOAA says a 4 hour period rolling average of cloud cover from sunset to sunrise is 30%" 
-        help += " or less.\n"
-
-        help += "General Commands: `skyBot graph | details | details today | ping | help | cancel | set thread(0-3)`\n"
-        help += "`graph`: Gives graph of weather for next 48 hours\n"
-        help += "`details`: Gives cloud cover for dark hours for next 3 days\n"
-        help += "`details today`: Gives cloud cover for dark hours for today\n"
-        help += "`details extended`: Gives cloud cover from time 18:00-05:00 and then from 05:00-10:00\n"
-        help += "`ping`: Displays host running skyBot\n"
-        help += "`help`: Gives an explanation of skyBot and its commands\n\n"
-        
-        help += "Shifter Commands only available to shifter role: 'skybot cancel | uncancel | enable ms | disable ms | set thread(0-3)'\n"
-        help += "`cancel`: Send in observing session thread to cancel it\n"
-        help += "`uncancel`: Send in observing session thread to uncancel a previously cancelled session\n"
-        help += "`enable ms`: Enable midnight shift pinging in new observing session threads (for winter months)\n"
-        help += "`disable ms`: Disable midnight shift pinging in new observing session threads (for summer months)\n"
-        help += "`set thread(0-3)`: Links bot to observing session thread for when it is manually created or bot is restarted\n"
-        help += "Use in the thread you are trying to link with the number corresponding to how many days out the obs session is for\n"
-        help += "0-today, 1-tomorrow, 2-two days away, 3-three days away"
-
-
-        help += ""
-        return help
-    
-    def getSunrise(self, day = 1):
-        """
-        Returns the sunrise hour (int) for the specified day.
-        Adjusts for DST if DST_ACTIVE is set.
-        """
-        hour = self.sunriseTime(datetime.date.today() + datetime.timedelta(days = day)).hour
-        return hour + 1 if DST_ACTIVE else hour
-
-    def getSunset(self, day = 1):
-        """
-        Returns the sunset hour (int) for the specified day.
-        Adjusts for DST if DST_ACTIVE is set.
-        """
-        hour = self.sunsetTime(datetime.date.today() + datetime.timedelta(days = (day - 1))).hour
-        return hour + 1 if DST_ACTIVE else hour    
-    
-    
-            
-        
-
 #testing
 if __name__ == "__main__":
     wc = WeatherCompiler()
@@ -332,6 +273,5 @@ if __name__ == "__main__":
     print(wc.ccAverage(1))
     print()
     print(wc.ccForecast())
-    print(wc.getHelp())
     print(wc.sunriseTime(datetime.date.today() + datetime.timedelta(days = 1)))
     print(wc.sunsetTime(datetime.date.today()))  #Time to start tracking cc values

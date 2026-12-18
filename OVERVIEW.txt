@@ -76,7 +76,8 @@ data/sessions.csv
 
 data/config.csv
   Runtime toggles. Currently stores:
-  midnight_shifts_mode,auto  (auto = follow the night length, on, off)
+  midnight_shifts_mode,auto  (auto = follow the handbook calendar, on, off)
+  Created on first run; not tracked in git.
   Controls whether MS (midnight shift) shifts are in the roster.
 
 

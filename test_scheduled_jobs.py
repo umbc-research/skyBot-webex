@@ -5,7 +5,6 @@ Run: python test_scheduled_jobs.py
 
 import datetime as real_dt
 import os
-import sys
 import tempfile
 import types
 
@@ -706,6 +705,27 @@ def test_weekly_schedule_pair_check():
                        "skybot schedule mon XX a", "skybot schedule"]
 
 
+def test_config_created_on_first_run():
+    real_dir = webex_main.WEBEX_DIR
+    webex_main.WEBEX_DIR = tempfile.mkdtemp()
+    os.makedirs(os.path.join(webex_main.WEBEX_DIR, "data"))
+    try:
+        bot = SkyBotWebEx.__new__(SkyBotWebEx)
+        bot.ms_mode = "auto"
+        bot._read_config()  # no file yet -> created with the default
+        path = os.path.join(webex_main.WEBEX_DIR, "data", "config.csv")
+        assert open(path).read() == "midnight_shifts_mode,auto\n"
+
+        bot.ms_mode = "on"
+        bot._write_config()
+        again = SkyBotWebEx.__new__(SkyBotWebEx)
+        again.ms_mode = "auto"
+        again._read_config()
+        assert again.ms_mode == "on"
+    finally:
+        webex_main.WEBEX_DIR = real_dir
+
+
 def test_schedule_change_updates_memory():
     # changeSchedule() must update self.schedule in-memory, not just the CSV on
     # disk, or a running bot keeps using the old assignment until restarted.
@@ -770,6 +790,7 @@ if __name__ == "__main__":
     test_drop_logs_and_emails()
     test_no_holding_both_shifts_of_a_pair()
     test_weekly_schedule_pair_check()
+    test_config_created_on_first_run()
     test_weekly_schedule_change_is_logged()
     test_shift_hours_table()
     test_auto_midnight_shifts_and_hours()

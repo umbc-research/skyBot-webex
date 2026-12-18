@@ -69,10 +69,7 @@ class SkyBotWebEx:
         self.client = WebExClient(token=os.getenv("WEBEX_BOT_TOKEN"))
 
         # Session manager (handles threaded messages)
-        self.session_manager = SessionManager(
-            client=self.client,
-            space_id=normalize_room_id(os.getenv("WEBEX_OBSERVING_SPACE_ID"))
-        )
+        self.session_manager = SessionManager(client=self.client)
 
         # Session state (tracks parent IDs for each day)
         self.state = SessionStateManager(
@@ -101,7 +98,6 @@ class SkyBotWebEx:
         self.ms_mode = 'auto'  # 'auto' follows the handbook calendar (shifts.py); 'on'/'off' are manual overrides
         self.authorized_shifters = self._load_authorized_shifters()
         self.permanent_space_members = self._load_permanent_space_members()
-        self.observing_space_id = normalize_room_id(os.getenv("WEBEX_OBSERVING_SPACE_ID"))
         self.shift_calling_space_id = normalize_room_id(os.getenv("WEBEX_SHIFT_CALLING_SPACE_ID"))
         self.shift_trading_space_id = normalize_room_id(os.getenv("WEBEX_SHIFT_TRADING_SPACE_ID"))
         self.events_space_id = normalize_room_id(os.getenv("WEBEX_EVENTS_SPACE_ID"))

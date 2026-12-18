@@ -38,7 +38,6 @@ class WebExClient:
         """
         self.api = WebexTeamsAPI(access_token=token)
         self.bot_id = None
-        self.bot_email = None
         # Teams the bot must never write to (comma-separated IDs in BLOCKED_TEAM_IDS)
         self.blocked_team_ids = {
             t.strip() for t in os.getenv("BLOCKED_TEAM_IDS", "").split(",") if t.strip()
@@ -51,7 +50,6 @@ class WebExClient:
         try:
             me = self.api.people.me()
             self.bot_id = me.id
-            self.bot_email = me.emails[0] if me.emails else None
             print(f"Bot initialized: {me.displayName} (ID: {self.bot_id})")
         except Exception as e:
             print(f"Warning: Could not get bot info: {e}")
@@ -113,46 +111,11 @@ class WebExClient:
         """Get a message by ID."""
         return self.api.messages.get(message_id)
 
-    def delete_message(self, message_id: str):
-        """Delete a message by ID."""
-        self.api.messages.delete(message_id)
-
-    def list_messages(
-        self,
-        room_id: str,
-        parent_id: str = None,
-        max_results: int = 50
-    ) -> List:
-        """
-        List messages in a space.
-
-        Args:
-            room_id: The Space ID
-            parent_id: Optional - only get replies to this parent
-            max_results: Maximum number of messages to return
-
-        Returns:
-            List of message objects
-        """
-        kwargs = {"roomId": room_id, "max": max_results}
-        if parent_id:
-            kwargs["parentId"] = parent_id
-
-        return list(self.api.messages.list(**kwargs))
-
     # === Space Operations ===
 
     def create_space(self, title: str) -> str:
         """Create a new space (not inside any team). Returns the Space ID."""
         return self.api.rooms.create(title=title).id
-
-    def get_space(self, room_id: str):
-        """Get a space by ID."""
-        return self.api.rooms.get(room_id)
-
-    def list_spaces(self) -> List:
-        """List all spaces the bot is in."""
-        return list(self.api.rooms.list())
 
     def find_space_by_title(self, title: str) -> Optional[str]:
         """Return the ID of the space with this exact title (ignoring blocked teams), or None."""
@@ -160,10 +123,6 @@ class WebExClient:
             if room.title == title and getattr(room, "teamId", None) not in self.blocked_team_ids:
                 return room.id
         return None
-
-    def delete_space(self, room_id: str):
-        """Delete a space by ID."""
-        self.api.rooms.delete(room_id)
 
     # === Membership Operations ===
 
@@ -197,11 +156,6 @@ class WebExClient:
             return False
 
     # === People Operations ===
-
-    def get_person_by_email(self, email: str):
-        """Look up a person by email."""
-        people = list(self.api.people.list(email=email))
-        return people[0] if people else None
 
     def mention_person(self, email: str) -> str:
         """

@@ -257,7 +257,7 @@ Require the sender's email to be in `AUTHORIZED_SHIFTERS`. If not authorized, bo
 | `drop YYYY-MM-DD SHIFT` | Give up a shift so coverage is requested (shift owner, or any authorized shifter); see "Shift changes" |
 | `cancel` | Cancels today's session (must be sent from inside the session space) |
 | `uncancel` | Uncancels a cancelled session (must be sent from inside the session space) |
-| `auto ms` | Midnight shifts follow the night length (the default); persists to config.csv |
+| `auto ms` | Midnight shifts follow the handbook calendar (the default); persists to config.csv |
 | `enable ms` / `disable ms` | Force midnight shifts on or off for every night until `auto ms`; persists to config.csv |
 | `schedule DAY SHIFT USERNAME` | Updates the schedule CSV (e.g. `schedule mon ES1 broslin1`) |
 | `link session YYYY-MM-DD SPACE_ID` | Re-links the bot to an existing session space (recovery if sessions.csv is out of sync) |
@@ -387,7 +387,6 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | Variable | Purpose |
 |---|---|
 | `WEBEX_BOT_TOKEN` | Bot access token from developer.webex.com |
-| `WEBEX_OBSERVING_SPACE_ID` | Main space where operators send commands to the bot |
 | `WEBEX_SHIFT_CALLING_SPACE_ID` | "Shift Calling" space: daily check summaries and evening check status posts |
 | `WEBEX_SHIFT_TRADING_SPACE_ID` | Space where shift rosters are posted when a session space is created |
 | `WEBEX_EVENTS_SPACE_ID` | "Events" space for observatory event cards (open house, tours, timesheets); cards skipped if unset |
@@ -401,7 +400,7 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | `PERMANENT_SPACE_MEMBERS` | Comma-separated emails always added as members to every new session space |
 | `DST_ACTIVE` | `True`/`False` — adjusts sunrise/sunset calculations for DST (default: True) |
 
-**Runtime config file:** `data/config.csv`
+**Runtime config file:** `data/config.csv` (created on first run, not tracked in git)
 
 Single key-value used to persist the midnight shift mode across restarts (`auto`, `on` or `off`):
 ```

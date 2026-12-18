@@ -8,17 +8,6 @@ class ScheduleReader:
                          [[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]]]
 
 
-    def getDiscordId(self, name):
-        #names is a string list of all UMBC usernames of everyone on observing shifts
-        #index 0 is monday ES1, 1 is monday ES2, 2 is monday MS1
-        #if an entry in names == '0' there is no one assigned to a shift
-        ids = 0
-        index = 0
-        while(index < 6):
-            ids[index] = int(self.operators[name])
-            index += 1
-        return ids
-
     def changeSchedule(self,command):
         words = command.split()
         if(len(self.operators) == 1):
