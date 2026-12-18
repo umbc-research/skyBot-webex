@@ -47,6 +47,7 @@ SHIFT_NAMES = ['ES1', 'ES2', 'MS1', 'MS2', 'GS1', 'GS2']
 SHIFT_LOG_HEADER = ['date', 'shift', 'operator', 'weather_call', 'outcome', 'missed']
 SHIFT_CHANGE_HEADER = ['time', 'when', 'shift', 'action', 'old_operator', 'new_operator', 'by']
 DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+DAY_FULL_NAMES = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
 
 
 def _with_session_lock(method):
@@ -330,7 +331,7 @@ class SkyBotWebEx:
                 "Shifts: ES = Evening Shift, MS = Midnight Shift, GS = Graveyard Shift, each with a 1 and a 2 "
                 "(ES1, ES2, MS1, MS2, GS1, GS2). Dates are YYYY-MM-DD, "
                 "and `claim`, `trade` and `drop` work for tonight and the next two nights. "
-                "Operators and shifters can claim a shift; `roster` shows who they are.\n\n"
+                "Operators and shifters can claim a shift; `roster` shows who they are. Nobody can hold both shifts of a pair (ES1 and ES2, MS1 and MS2, GS1 and GS2) on the same night, because they overlap.\n\n"
                 "**Shift hours**\n"
                 "Shift hours change through the year as the nights get longer and shorter, and the long winter nights "
                 "(late October to late March) add the two Midnight shifts. Each session space shows that night's hours next to every shift, "
@@ -528,8 +529,35 @@ class SkyBotWebEx:
         self.client.send_message(room_id, messages[mode], parent_id=parent_id)
 
     @_with_session_lock
+    def _weekly_pair_conflict(self, cmd: str):
+        """For `schedule DAY SHIFT USERNAME`: (day name, partner shift) if that username already
+        holds the partner shift (ES1/ES2, MS1/MS2, GS1/GS2) that day, else None. Commands that
+        don't parse are left for the schedule editor to reject."""
+        parts = cmd.split()
+        if len(parts) != 4:
+            return None
+        _, day_s, shift_s, username = parts
+        day_s, shift_s = day_s.lower(), shift_s.upper()
+        day = next((i for i, n in enumerate(DAY_FULL_NAMES) if day_s in (n, n[:3])), None)
+        if day is None or shift_s not in SHIFT_NAMES:
+            return None
+        partner = SHIFT_NAMES.index(shift_s) ^ 1
+        if str(self.sr.schedule[day][partner][0]).lower() == username.lower():
+            return DAY_FULL_NAMES[day].capitalize(), SHIFT_NAMES[partner]
+        return None
+
     def _cmd_schedule(self, room_id: str, cmd: str, person_email: str, parent_id: str = None):
         """Handle schedule command (changes the repeating weekly schedule)."""
+        conflict = self._weekly_pair_conflict(cmd)
+        if conflict:
+            day_name, partner = conflict
+            self.client.send_message(
+                room_id,
+                f"{cmd.split()[3]} already has {partner} on {day_name}s, which overlaps "
+                f"{cmd.split()[2].upper()}. Nobody can hold both shifts of a pair.",
+                parent_id=parent_id
+            )
+            return
         before = [[shift[1] for shift in day] for day in self.sr.schedule]
         original_dir = os.getcwd()
         os.chdir(os.path.join(WEBEX_DIR, 'data'))
@@ -980,6 +1008,14 @@ class SkyBotWebEx:
 
         return target_date, shift_name, SHIFT_NAMES.index(shift_name), space_id
 
+    def _paired_shift(self, date: datetime.date, shift_index: int, email: str):
+        """Name of the partner shift (ES1/ES2, MS1/MS2, GS1/GS2) if `email` already holds it
+        that night, else None. The two shifts of a pair overlap, so nobody may hold both."""
+        partner = shift_index ^ 1
+        if self._schedule_for(date)[partner][1].lower() == email.lower():
+            return SHIFT_NAMES[partner]
+        return None
+
     def _assign_shift(self, room_id, parent_id, target_date, shift_name, shift_index,
                       space_id, old_email: str, new_email: str, by: str):
         """Move a shift to new_email for one night. old_email '1' means an open shift is being
@@ -1096,6 +1132,15 @@ class SkyBotWebEx:
             return
 
         new_email = parts[3].lower()
+        partner = self._paired_shift(target_date, shift_index, new_email)
+        if partner:
+            self.client.send_message(
+                room_id,
+                f"{new_email} already has {partner} on {target_date}, which overlaps {shift_name}. "
+                f"Nobody can hold both shifts of a pair.",
+                parent_id=parent_id
+            )
+            return
         if not self._can_work_shifts(new_email):
             self.client.send_message(
                 room_id,
@@ -1169,6 +1214,16 @@ class SkyBotWebEx:
             self.client.send_message(
                 room_id,
                 f"{shift_name} on {target_date} is already assigned. Ask the current holder to trade it to you.",
+                parent_id=parent_id
+            )
+            return
+
+        partner = self._paired_shift(target_date, shift_index, person_email)
+        if partner:
+            self.client.send_message(
+                room_id,
+                f"You already have {partner} on {target_date}, which overlaps {shift_name}. "
+                f"Nobody can hold both shifts of a pair (ES1/ES2, MS1/MS2, GS1/GS2).",
                 parent_id=parent_id
             )
             return

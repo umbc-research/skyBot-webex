@@ -651,6 +651,61 @@ def test_weekly_schedule_change_is_logged():
     assert len(_changes(bot)) == n
 
 
+def test_no_holding_both_shifts_of_a_pair():
+    bot = _trade_bot()  # ES1 = op1@umbc.edu; everything else open; mod@umbc.edu is a shifter
+    holder = lambda i: bot._schedule_for(WED)[i][1]
+
+    # The holder of ES1 can't also take ES2
+    bot.handle_message("ROOM", "claim 2026-07-08 ES2", "op1@umbc.edu", "m")
+    assert holder(1) == "1" and "already have ES1" in bot.client.sent[-1][1]
+
+    # One person can take GS1 but not GS2; someone else can take GS2
+    bot.handle_message("ROOM", "claim 2026-07-08 GS1", "new@umbc.edu", "m")
+    assert holder(4) == "new@umbc.edu"
+    bot.handle_message("ROOM", "claim 2026-07-08 GS2", "new@umbc.edu", "m")
+    assert holder(5) == "1" and "already have GS1" in bot.client.sent[-1][1]
+    bot.handle_message("ROOM", "claim 2026-07-08 GS2", "other@umbc.edu", "m")
+    assert holder(5) == "other@umbc.edu"
+
+    # Shifts from different pairs are fine (ES2 after GS1)
+    bot.handle_message("ROOM", "claim 2026-07-08 ES2", "new@umbc.edu", "m")
+    assert holder(1) == "new@umbc.edu"
+
+    # A trade can't hand someone the partner of a shift they hold, even from a shifter
+    bot.handle_message("ROOM", "trade 2026-07-08 GS2 new@umbc.edu", "mod@umbc.edu", "m")
+    assert holder(5) == "other@umbc.edu" and "already has GS1" in bot.client.sent[-1][1]
+
+    # Refusals aren't logged as changes
+    assert [r["shift"] for r in _changes(bot)] == ["GS1", "GS2", "ES2"]
+
+
+def test_weekly_schedule_pair_check():
+    bot = make_bot(WED, clear=True)
+    week = [[["z", "z@umbc.edu"]] + [["X", "1"]] * 5 for _ in range(7)]
+    week[0][0] = ["a", "a@umbc.edu"]  # only Monday ES1 belongs to "a"
+    applied = []
+
+    def change(cmd):
+        applied.append(cmd)
+        return "Shift successfully set"
+
+    bot.sr = types.SimpleNamespace(schedule=week, changeSchedule=change)
+    run = lambda cmd: bot._cmd_schedule("ROOM", cmd, "me@umbc.edu")
+
+    # Monday ES1 is held by "a": "a" can't also take Monday ES2 (any spelling/case)
+    for cmd in ("schedule mon ES2 a", "schedule Monday es2 A"):
+        run(cmd)
+        assert "already has ES1 on Mondays" in bot.client.sent[-1][1], cmd
+    assert applied == []
+
+    # Allowed: someone else, a different day, a different pair, and unparseable input is
+    # passed through for the schedule editor to reject
+    for cmd in ("schedule mon ES2 b", "schedule tue ES2 a", "schedule mon GS1 a", "schedule mon XX a", "schedule"):
+        run(cmd)
+    assert applied == ["skybot schedule mon ES2 b", "skybot schedule tue ES2 a", "skybot schedule mon GS1 a",
+                       "skybot schedule mon XX a", "skybot schedule"]
+
+
 def test_schedule_change_updates_memory():
     # changeSchedule() must update self.schedule in-memory, not just the CSV on
     # disk, or a running bot keeps using the old assignment until restarted.
@@ -713,6 +768,8 @@ if __name__ == "__main__":
     test_help_messages()
     test_roster_command()
     test_drop_logs_and_emails()
+    test_no_holding_both_shifts_of_a_pair()
+    test_weekly_schedule_pair_check()
     test_weekly_schedule_change_is_logged()
     test_shift_hours_table()
     test_auto_midnight_shifts_and_hours()
