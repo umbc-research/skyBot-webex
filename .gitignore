@@ -14,6 +14,7 @@ data/shift_overrides.csv
 data/shift_log.csv
 data/shift_changes.csv
 data/config.csv
+data/schedules/
 
 # Logs
 *.log

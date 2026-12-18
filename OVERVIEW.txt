@@ -51,8 +51,9 @@ WeatherCompiler.py
   sunsetTime().
 
 ScheduleReader.py
-  Reads data/schedule.csv and data/operators.csv to get operator assignments
-  for a given day of the week. Must os.chdir() to the data/ directory before use.
+  Reads one schedule file (and data/operators.csv) to get operator assignments for a
+  given day of the week, and rewrites it when an admin edits the schedule. Takes the file
+  paths as arguments.
 
 htmlParser.py
   HTML parsing utilities used by WeatherCompiler to scrape forecast pages.
@@ -60,10 +61,15 @@ htmlParser.py
 
 DATA FILES
 ----------
-data/schedule.csv
+data/schedules/<first night of the cycle>.csv   (created by the bot; not in git)
+  One weekly schedule per schedule cycle (about a month; cycle dates are in shifts.py).
   Operator assignments by day of week (MON-SUN), 6 shifts per day:
-  ES1, ES2, MS1, MS2, GS1, GS2. Format: username,email@umbc.edu
-  Read by ScheduleReader on each daily check and session creation.
+  ES1, ES2, MS1, MS2, GS1, GS2. Format: username,email@umbc.edu ("1,1" = open).
+  A cycle with no file starts with every shift open.
+
+data/schedule.csv
+  The old single weekly schedule. Used once, on the first run after upgrading, to seed the
+  current cycle's file; after that the bot no longer reads or writes it.
 
 data/operators.csv
   List of all known operators. Format: username,email@umbc.edu

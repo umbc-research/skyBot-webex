@@ -2,10 +2,11 @@
 Observing shift hours through the year.
 
 Transcribed from the UMBC Observatory Handbook, Appendix A (Tables 1 and 2). The year
-is a fixed calendar of "classes" of night. Each change takes effect on the Monday
-closest to its anchor date, every year; no sunrise/sunset calculation is involved.
+is a fixed calendar of schedule cycles (the rows of Table 2), each with a "class" of night. A
+cycle starts on the Monday closest to its anchor date, every year; no sunrise/sunset
+calculation is involved.
 
-Edit CLASSES for the hours and TRANSITIONS for the calendar. Shift offsets and lengths
+Edit CLASSES for the hours and CYCLES for the calendar. Shift offsets and lengths
 are in hours from the ES1 start; all times are local clock time. The last shifts are
 clipped to the end of the night (the handbook's "running until" time).
 """
@@ -38,17 +39,21 @@ CLASSES = {
     }),
 }
 
-# (month, day, class that starts): effective on the Monday closest to that date.
-# These are the dates in the handbook's Table 2 where the class changes.
-TRANSITIONS = [
+# The schedule cycles (the rows of Table 2): (month, day, class of night that cycle runs).
+# Each cycle starts on the Monday closest to that date, every year, and runs until the next one.
+CYCLES = [
     (2, 24, "13 hour night"),
     (3, 24, "12 hour night"),
     (4, 28, "11 hour night"),
     (5, 26, "9-10 hour night"),
+    (6, 24, "9-10 hour night"),
+    (7, 22, "9-10 hour night"),
     (8, 26, "11 hour night"),
     (9, 23, "12 hour night"),
     (10, 28, "13 hour night"),
     (11, 25, "14-15 hour night"),
+    (12, 23, "14-15 hour night"),
+    (1, 27, "14-15 hour night"),
 ]
 
 
@@ -58,14 +63,30 @@ def closest_monday(day: datetime.date) -> datetime.date:
     return day - datetime.timedelta(days=back) if back <= 3 else day + datetime.timedelta(days=7 - back)
 
 
+def _cycle_starts(date: datetime.date) -> list:
+    """(start date, class label) for the cycles around `date`, in date order."""
+    return sorted(
+        (closest_monday(datetime.date(year, month, day)), label)
+        for year in (date.year - 1, date.year, date.year + 1)
+        for month, day, label in CYCLES
+    )
+
+
+def cycle_start(date: datetime.date) -> datetime.date:
+    """First night of the schedule cycle that contains `date`."""
+    return [start for start, _ in _cycle_starts(date) if start <= date][-1]
+
+
+def cycle_bounds(date: datetime.date):
+    """(first night, last night) of the schedule cycle that contains `date`."""
+    starts = [start for start, _ in _cycle_starts(date)]
+    first = cycle_start(date)
+    return first, next(s for s in starts if s > first) - datetime.timedelta(days=1)
+
+
 def class_for(date: datetime.date) -> str:
     """Label of the class of night in effect on `date`."""
-    changes = sorted(
-        (closest_monday(datetime.date(year, month, day)), label)
-        for year in (date.year - 1, date.year)
-        for month, day, label in TRANSITIONS
-    )
-    return [label for start, label in changes if start <= date][-1]
+    return [label for start, label in _cycle_starts(date) if start <= date][-1]
 
 
 def has_midnight_shifts(date: datetime.date) -> bool:

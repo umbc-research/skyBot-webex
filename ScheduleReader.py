@@ -1,7 +1,11 @@
 
 class ScheduleReader:
 
-    def __init__(self):
+    DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
+
+    def __init__(self, schedule_path="schedule.csv", operators_path="operators.csv"):
+        self.schedule_path = schedule_path
+        self.operators_path = operators_path
         self.operators = {'':0}
         self.schedule = [[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],
                          [[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],
@@ -59,12 +63,12 @@ class ScheduleReader:
         else:
             return ("Operator UMBC ID does not exist")
 
-        oldFile = open("schedule.csv",'r')
+        oldFile = open(self.schedule_path,'r')
         oldSched = oldFile.readlines()
         oldFile.close()
         line = 0
         rewrite = ((day * 7) + shift)
-        newFile = open("schedule.csv",'w')
+        newFile = open(self.schedule_path,'w')
         while(line < len(oldSched)):
             if(line == rewrite):
                 newFile.write(words[4] + ',' + opId + "\n")
@@ -82,7 +86,7 @@ class ScheduleReader:
 
     def readOperatorFile(self):
         #operators.csv and turns all UMBC usernames into a dict with corresponding ID
-        idFile = open("operators.csv", 'r')
+        idFile = open(self.operators_path, 'r')
         lines = idFile.read().splitlines()
         index = 0
         while(index < len(lines)):
@@ -93,7 +97,7 @@ class ScheduleReader:
 
     
     def readScheduleFile(self):
-        file = open("schedule.csv",'r')
+        file = open(self.schedule_path,'r')
         lines = file.read().splitlines()
         index = 0
         day = -1
@@ -110,3 +114,13 @@ class ScheduleReader:
 
     def getSchedule(self,day):
         return self.schedule[day]
+
+    def hasAssignments(self):
+        """True if anyone is scheduled (open shifts are stored as 1,1)."""
+        return any(shift[1] not in (0, '0', '1') for day in self.schedule for shift in day)
+
+    def writeBlank(self):
+        """Write a schedule file with every shift open."""
+        with open(self.schedule_path, 'w') as f:
+            for name in self.DAYS:
+                f.write(name + "\n" + "1,1\n" * 6)

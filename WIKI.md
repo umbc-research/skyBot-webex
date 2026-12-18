@@ -33,7 +33,7 @@ events_manager.py   — EventsManager: posts event cards to the Events space
                       (observatory events: open house, tours, timesheets — NOT observing sessions)
 webhook_server.py   — Flask app: receives incoming WebEx webhook POSTs, routes to bot
 WeatherCompiler.py  — Fetches NOAA + ClearOutside data, computes cloud cover forecasts
-ScheduleReader.py   — Reads/writes the shift schedule from schedule.csv
+ScheduleReader.py   — Reads/writes one weekly schedule file (one per schedule cycle)
 htmlParser.py       — Scrapes NOAA and ClearOutside HTML pages
 list_spaces.py      — Utility: prints all teams/spaces the bot is in (for finding space IDs)
 create_events_space.py — Utility: creates the standalone "Events" space (idempotent)
@@ -141,7 +141,7 @@ WebEx messages can't recur natively, so the weekly cron job posts each occurrenc
 1. `daily_check` runs at 12:05.
 2. `WeatherCompiler.ccAverage(day)` returns a boolean array; index 0 is True if there is a ≥4-consecutive-hour block with <30% cloud cover.
 3. If clear: `_create_session_thread(day, wc)` is called.
-   - Looks up today's shift schedule via `ScheduleReader.getSchedule(weekday)`.
+   - Looks up that night's shift schedule from its cycle's schedule via `ScheduleReader.getSchedule(weekday)`.
    - Builds operator message with `<@personEmail:x@umbc.edu>` mentions.
    - Creates a new WebEx Space titled `Obs Ses YYYY-MM-DD` as a standalone space (not inside any team).
    - Adds each scheduled operator as a space member.
@@ -229,7 +229,7 @@ Y2lzY29zcGFyazov...,2026-06-29,1,0   ← day 1 (today)
 | `details` | Posts cloud cover tables (18:00–05:00) for the next 3 nights as one message |
 | `details today` | Same but only tonight |
 | `details extended` | Cloud cover 18:00–10:00 (includes morning hours) |
-| `schedule` | Shows the repeating weekly schedule as a grid of usernames (MS columns only while midnight shifts run) plus any one-night changes from `claim`/`trade`/`drop`; anyone can run it. Editing the schedule stays admin-only (`schedule DAY SHIFT USERNAME`) |
+| `schedule` / `schedule next` / `schedule YYYY-MM-DD` | Shows the weekly schedule for this cycle, the next cycle, or the cycle containing that date, as a grid of usernames (MS columns only while midnight shifts run), plus one-night changes from `claim`/`trade`/`drop`. Anyone can run it; only this cycle and the next can be shown |
 | `roster` | Lists the usernames of admins and of operators in operators.csv (anyone can run it) |
 | `sessions` | Lists session status (GO/Cancelled/Pending/None) for today + next 3 days |
 
@@ -252,7 +252,7 @@ Require the sender's email to be in `ADMINS`. If not authorized, bot replies wit
 | `uncancel` | Uncancels a cancelled session (must be sent from inside the session space) |
 | `auto ms` | Midnight shifts follow the handbook calendar (the default); persists to config.csv |
 | `enable ms` / `disable ms` | Force midnight shifts on or off for every night until `auto ms`; persists to config.csv |
-| `schedule DAY SHIFT USERNAME` | Updates the schedule CSV (e.g. `schedule mon ES1 broslin1`) |
+| `schedule [next\|YYYY-MM-DD] DAY SHIFT USERNAME` | Updates the weekly schedule of this cycle (or the next cycle, or the cycle containing that date); e.g. `schedule next mon ES1 broslin1` |
 | `link session YYYY-MM-DD SPACE_ID` | Re-links the bot to an existing session space (recovery if sessions.csv is out of sync) |
 | `event add\|cancel YYYY-MM-DD HH:MM[-HH:MM] <title>` | Adds or cancels an observatory event (open house, tour, etc.) on the Events space |
 
@@ -320,7 +320,7 @@ Every change to a shift is recorded in `data/shift_changes.csv` (git-ignored) an
 | Column | Meaning |
 |---|---|
 | `time` | When the change was made (server local time) |
-| `when` | The night (YYYY-MM-DD), or `every Mon` etc. for a weekly schedule change |
+| `when` | The night (YYYY-MM-DD), or `every Mon (cycle 2026-12-21)` etc. for a weekly schedule change |
 | `shift` | ES1, ES2, MS1, MS2, GS1, GS2 |
 | `action` | `claim`, `trade`, `drop` or `schedule` |
 | `old_operator` / `new_operator` | Email, blank when the shift was or became open |
@@ -330,7 +330,7 @@ A problem writing the log or sending a DM is logged and never stops the command.
 
 ### One-night overrides
 
-Trades and claims apply to that night only; the weekly schedule (`schedule.csv`) is unchanged. Overrides are stored in `data/shift_overrides.csv` (`date,shift_index,email`), survive restarts, and are dropped once the date passes. The roster, open-shift callouts, and the "Updated schedule" post all include them.
+Trades and claims apply to that night only; the weekly schedule is unchanged. Overrides are stored in `data/shift_overrides.csv` (`date,shift_index,email`), survive restarts, and are dropped once the date passes. The roster, open-shift callouts, and the "Updated schedule" post all include them.
 
 ### Shift log (`data/shift_log.csv`)
 
@@ -347,15 +347,23 @@ A CSV for reporting on shifts that could have been held. Every night, one row pe
 
 Rows for tonight are rewritten whenever tonight's status changes (the 12:05 check, the 15:05 check, `cancel`, `uncancel`, `create session`, and any `claim`/`trade` for tonight), so the last write before midnight is the final record. Nights the bot never saw (for example, it was down for the whole day) have no rows. The file is git-ignored; copy it off the server for reporting. A failure to write it is logged and never interrupts a command or job.
 
-### `schedule` command detail
+### Schedule cycles and the `schedule` command
 
-Format: `schedule DAY SHIFT USERNAME`
+The schedule is kept per **schedule cycle**: about a month (four or five weeks), starting on a Monday. The cycles are the rows of the handbook's Table 2 (`CYCLES` in `shifts.py`), each starting on the Monday closest to its date every year. Each cycle has its own weekly schedule, so an edit applies only to that cycle. A cycle that was never filled in has every shift open ("Operator needed"); a new cycle does **not** start as a copy of the last one.
 
+Format: `schedule [next|YYYY-MM-DD] DAY SHIFT USERNAME` (admins only)
+
+- Cycle (optional): leave it out for this cycle, `next` for the next cycle, or any date inside a cycle. Only this cycle and the next one can be edited, so schedules can be prepared before a cycle starts.
 - DAY: mon/tue/wed/thu/fri/sat/sun (or full name)
 - SHIFT: ES1/ES2/MS1/MS2/GS1/GS2
 - USERNAME: UMBC username from operators.csv (not email — the short username like `broslin1`)
+- A username can't hold both shifts of a pair on the same weekday in that cycle.
 
-Rewrites `data/schedule.csv` in-place. Changes take effect immediately for any future session space created that day.
+Edits are saved immediately to that cycle's file in `data/schedules/` (named by the cycle's first night) and take effect for any session space created afterwards. Anyone can view with `schedule`, `schedule next`, or `schedule YYYY-MM-DD`.
+
+**Running out of schedule:** the daily summary adds a reminder when this cycle ends within 5 days and nobody is scheduled for the next cycle yet (`schedule next ...`), and when the current cycle has nobody scheduled at all. It repeats every day until the schedule is filled in.
+
+**First run after upgrading:** the old single `data/schedule.csv` seeds the current cycle once, so existing assignments carry on; later cycles start empty. That file is not used again.
 
 ---
 
@@ -410,20 +418,18 @@ All in `data/`.
 ### `sessions.csv`
 Tracks active session spaces. 4 rows × 4 columns: `space_id,date,is_clear,is_cancelled`. Written after every state change. See [Section 5](#5-session-state-persistence).
 
-### `schedule.csv`
-7 days × 6 shifts = 42 data rows, separated by day-header rows.
+### `data/schedules/<cycle start date>.csv`
+One file per schedule cycle, created by the bot and not tracked in git. Each is 7 days × 6 shifts = 42 data rows, separated by day-header rows.
 
 Format per day:
 ```
-Monday
+MON
 username1,email1@umbc.edu
 username2,email2@umbc.edu
 ...  (6 shift rows: ES1, ES2, MS1, MS2, GS1, GS2)
 ```
 
-If a shift is unassigned, the email column contains `1`.
-
-Read by `ScheduleReader.readScheduleFile()` on bot startup. Modified by the `schedule` command.
+If a shift is unassigned, the line is `1,1`. Read when the bot first needs that cycle; rewritten by the `schedule` command. The old `data/schedule.csv` is only the one-time seed for the current cycle.
 
 ### `operators.csv`
 Maps UMBC usernames to emails. One row per operator: `username,email@umbc.edu`.
@@ -453,12 +459,13 @@ Key methods:
 
 ### `ScheduleReader.py`
 
-- `readScheduleFile()` — Loads `schedule.csv` into `self.schedule[day][shift]` = `[username, email]`. Must be called with CWD set to the `data/` directory.
+- `ScheduleReader(schedule_path, operators_path)` — one instance per cycle file.
+- `readScheduleFile()` — Loads the schedule file into `self.schedule[day][shift]` = `[username, email]`.
 - `getSchedule(weekday)` — Returns the 6-shift list for a given weekday (0=Monday).
-- `changeSchedule(command)` — Parses a `skybot schedule ...` string, validates, rewrites `schedule.csv`.
+- `changeSchedule(command)` — Parses a `skybot schedule ...` string, validates, rewrites the schedule file.
 - `readOperatorFile()` — Loads `operators.csv` into `self.operators` dict. Called lazily on first `changeSchedule`.
 
-**CWD dependency:** Both file reads use bare `open("schedule.csv")` and `open("operators.csv")` — no path prefixes. The bot manually `os.chdir()`s to `data/` before calling these and restores CWD afterward.
+- `hasAssignments()` — True if anyone is scheduled; `writeBlank()` — writes a file with every shift open.
 
 ### `htmlParser.py`
 

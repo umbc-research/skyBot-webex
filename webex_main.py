@@ -8,6 +8,7 @@ import os
 import sys
 import csv
 import re
+import shutil
 import socket
 import datetime
 import logging
@@ -72,7 +73,7 @@ class SkyBotWebEx:
         )
         self.state.read_sessions()
 
-        # One-night shift trades/claims (the weekly schedule itself is left unchanged)
+        # One-night shift trades/claims (they don't change the weekly schedule)
         self.overrides_path = os.path.join(WEBEX_DIR, "data/shift_overrides.csv")
         self.operators_path = os.path.join(WEBEX_DIR, "data/operators.csv")
         self.shift_log_path = os.path.join(WEBEX_DIR, "data/shift_log.csv")
@@ -82,12 +83,11 @@ class SkyBotWebEx:
         # GO/NO-GO log path (mirrors Discord's report.txt)
         self.report_path = os.path.join(WEBEX_DIR, "report.txt")
 
-        # Schedule reader - use WebEx-specific schedule.csv in data/
-        original_dir = os.getcwd()
-        os.chdir(os.path.join(WEBEX_DIR, 'data'))
-        self.sr = ScheduleReader()
-        self.sr.readScheduleFile()
-        os.chdir(original_dir)
+        # One weekly schedule per schedule cycle, in data/schedules/ (loaded on demand)
+        self.schedules_dir = os.path.join(WEBEX_DIR, "data/schedules")
+        self.legacy_schedule_path = os.path.join(WEBEX_DIR, "data/schedule.csv")
+        self.readers = {}
+        self._reader_for(datetime.date.today())  # load (on the very first run: seed) the current cycle
 
         # Configuration
         self.ms_mode = 'auto'  # 'auto' follows the handbook calendar (shifts.py); 'on'/'off' are manual overrides
@@ -221,8 +221,8 @@ class SkyBotWebEx:
             self._cmd_sessions(room_id, parent_id)
         elif cmd == 'roster':
             self._cmd_roster(room_id, parent_id)
-        elif cmd == 'schedule':
-            self._cmd_schedule_view(room_id, parent_id)
+        elif cmd == 'schedule' or (cmd.startswith('schedule ') and len(cmd.split()) == 2):
+            self._cmd_schedule_view(room_id, parent_id, cmd.split()[1] if ' ' in cmd else None)
 
         elif cmd.startswith('trade'):
             self._cmd_trade_shift(room_id, cmd, person_email, parent_id)
@@ -300,7 +300,7 @@ class SkyBotWebEx:
                 "- `create session YYYY-MM-DD` - Make a session space by hand (today through two days out)\n"
                 "- `cancel` / `uncancel` - Cancel or restore a session. Send it inside that night's session space\n\n"
                 "**Schedule**\n"
-                "- `schedule mon ES1 username` - Change the repeating weekly schedule (day, shift, UMBC username)\n"
+                "- `schedule [next] mon ES1 username` - Change this cycle's weekly schedule, or the next cycle's with `next` (you can also name any date inside a cycle)\n"
                 "- `trade YYYY-MM-DD SHIFT email` - Move any shift to someone else, even if it isn't yours\n"
                 "- `drop YYYY-MM-DD SHIFT` - Open up any shift and ask for coverage\n"
                 "- Every shift change is logged and sent to the other admins as a direct message.\n"
@@ -328,7 +328,7 @@ class SkyBotWebEx:
                 "**Sessions and shifts**\n"
                 "- `sessions` - Which upcoming nights are GO, cancelled, or still pending\n"
                 "- `roster` - Who the admins and operators are (usernames)\n"
-                "- `schedule` - The weekly schedule, plus any one-night changes\n"
+                "- `schedule` - The schedule for this cycle (about a month), plus any one-night changes. `schedule next` shows the next cycle\n"
                 f"- `claim {tomorrow} GS1` - Take a shift that has no operator yet\n"
                 f"- `trade {tomorrow} GS1 name@umbc.edu` - Give your own shift to someone else\n"
                 f"- `drop {tomorrow} GS1` - Give up your shift and ask for coverage\n\n"
@@ -387,40 +387,78 @@ class SkyBotWebEx:
         msg = section("Admins", admins) + "\n\n" + section("Operators on the roster", operators)
         self.client.send_message(room_id, msg, markdown=msg, parent_id=parent_id)
 
-    def _cmd_schedule_view(self, room_id: str, parent_id: str = None):
-        """Handle the bare schedule command (anyone): the repeating weekly schedule plus any
-        one-night changes. Usernames only."""
+    def _cmd_schedule_view(self, room_id: str, parent_id: str = None, token: str = None):
+        """Handle `schedule` (anyone): the weekly schedule for this cycle and any one-night changes,
+        or `schedule next` / `schedule YYYY-MM-DD` for another cycle. Usernames only."""
         today = datetime.date.today()
-        ms_active = self._ms_active(today)
+        this_cycle = shifts.cycle_bounds(today)
+        next_cycle = shifts.cycle_bounds(this_cycle[1] + datetime.timedelta(days=1))
+
+        if token is None:
+            first, last = this_cycle
+            parts = [f"**This schedule cycle: {first} to {last}**", *self._cycle_grid(first)]
+            changes = self._one_night_changes(today)
+            parts += ["**Changes for specific nights**", *(changes or ["No one-night changes right now."])]
+            nxt = "scheduled (`schedule next` to see it)" if self._reader_for(next_cycle[0]).hasAssignments() else "not scheduled yet"
+            parts += ["", f"**Next cycle: {next_cycle[0]} to {next_cycle[1]}** - {nxt}.",
+                      "Change a single night with `claim`, `trade` or `drop` (see `help`). Admins change the weekly schedule."]
+        else:
+            cycle = self._pick_cycle(room_id, parent_id, token, this_cycle, next_cycle)
+            if not cycle:
+                return
+            first, last = cycle
+            parts = [f"**Schedule cycle {first} to {last}**", *self._cycle_grid(first)]
+            if not self._reader_for(first).hasAssignments():
+                parts.append("Nobody is scheduled for this cycle yet.")
+        msg = "\n".join(parts)
+        self.client.send_message(room_id, msg, markdown=msg, parent_id=parent_id)
+
+    def _pick_cycle(self, room_id, parent_id, token, this_cycle, next_cycle):
+        """The cycle named by `next` or a date, limited to this cycle and the next one.
+        Replies with the reason and returns None otherwise."""
+        if token == 'next':
+            return next_cycle
+        try:
+            cycle = shifts.cycle_bounds(datetime.date.fromisoformat(token))
+        except ValueError:
+            self.client.send_message(
+                room_id, "Name a cycle with `next` or a date inside it (YYYY-MM-DD).", parent_id=parent_id
+            )
+            return None
+        if cycle[0] not in (this_cycle[0], next_cycle[0]):
+            self.client.send_message(
+                room_id,
+                f"Only this cycle ({this_cycle[0]} to {this_cycle[1]}) and the next "
+                f"({next_cycle[0]} to {next_cycle[1]}) can be used.",
+                parent_id=parent_id
+            )
+            return None
+        return cycle
+
+    def _cycle_grid(self, first: datetime.date) -> list:
+        """The cycle's weekly schedule as a text grid (usernames only), as a list of lines."""
+        reader = self._reader_for(first)
+        ms_active = self._ms_active(max(first, datetime.date.today()))
         columns = [i for i, name in enumerate(SHIFT_NAMES) if ms_active or not name.startswith('MS')]
         username = lambda entry: 'open' if entry[1] == '1' else entry[0]
-
         rows = [[SHIFT_NAMES[i] for i in columns]]
-        for d in range(7):
-            rows.append([username(self.sr.schedule[d][i]) for i in columns])
+        rows += [[username(reader.schedule[d][i]) for i in columns] for d in range(7)]
         widths = [max(len(row[c]) for row in rows) + 2 for c in range(len(columns))]
-        grid = ["     " + "".join(cell.ljust(w) for cell, w in zip(rows[0], widths)).rstrip()]
-        for d in range(7):
-            grid.append(f"{DAY_NAMES[d]:<5}" + "".join(cell.ljust(w) for cell, w in zip(rows[d + 1], widths)).rstrip())
+        line = lambda label, row: (label.ljust(5) + "".join(cell.ljust(w) for cell, w in zip(row, widths))).rstrip()
+        return ["```text", line("", rows[0]), *(line(DAY_NAMES[d], rows[d + 1]) for d in range(7)), "```"]
 
+    def _one_night_changes(self, today: datetime.date) -> list:
+        """Upcoming claims/trades/drops that differ from the weekly schedule, one line each."""
         changes = []
         for (date, i), email in sorted(self.shift_overrides.items()):
-            if date < today or i not in columns:
+            if date < today or (SHIFT_NAMES[i].startswith('MS') and not self._ms_active(date)):
                 continue
+            weekly_entry = self._reader_for(date).schedule[date.weekday()][i]
+            weekly = 'open' if weekly_entry[1] == '1' else weekly_entry[0]
             now = 'open' if email == '1' else email.split('@')[0]
-            weekly = username(self.sr.schedule[date.weekday()][i])
             if now != weekly:
                 changes.append(f"- {date} {SHIFT_NAMES[i]}: {now} (weekly: {weekly})")
-
-        msg = "\n".join([
-            "**Weekly schedule** (repeats every week)",
-            "```text", *grid, "```",
-            "**Changes for specific nights**",
-            *(changes or ["No one-night changes right now."]),
-            "",
-            "Change a single night with `claim`, `trade` or `drop` (see `help`). Admins change the weekly schedule.",
-        ])
-        self.client.send_message(room_id, msg, markdown=msg, parent_id=parent_id)
+        return changes
 
     def _cmd_sessions(self, room_id: str, parent_id: str = None):
         """Handle sessions command - list recent sessions."""
@@ -567,47 +605,62 @@ class SkyBotWebEx:
         }
         self.client.send_message(room_id, messages[mode], parent_id=parent_id)
 
-    @_with_session_lock
-    def _weekly_pair_conflict(self, cmd: str):
-        """For `schedule DAY SHIFT USERNAME`: (day name, partner shift) if that username already
-        holds the partner shift (ES1/ES2, MS1/MS2, GS1/GS2) that day, else None. Commands that
-        don't parse are left for the schedule editor to reject."""
-        parts = cmd.split()
-        if len(parts) != 4:
-            return None
-        _, day_s, shift_s, username = parts
+    def _weekly_pair_conflict(self, reader, day_s: str, shift_s: str, username: str):
+        """(day name, partner shift) if `username` already holds the partner shift (ES1/ES2,
+        MS1/MS2, GS1/GS2) that weekday in this cycle's schedule, else None. Input that doesn't
+        parse is left for the schedule editor to reject."""
         day_s, shift_s = day_s.lower(), shift_s.upper()
         day = next((i for i, n in enumerate(DAY_FULL_NAMES) if day_s in (n, n[:3])), None)
         if day is None or shift_s not in SHIFT_NAMES:
             return None
         partner = SHIFT_NAMES.index(shift_s) ^ 1
-        if str(self.sr.schedule[day][partner][0]).lower() == username.lower():
+        if str(reader.schedule[day][partner][0]).lower() == username.lower():
             return DAY_FULL_NAMES[day].capitalize(), SHIFT_NAMES[partner]
         return None
 
+    @_with_session_lock
     def _cmd_schedule(self, room_id: str, cmd: str, person_email: str, parent_id: str = None):
-        """Handle schedule command (changes the repeating weekly schedule)."""
-        conflict = self._weekly_pair_conflict(cmd)
+        """Handle `schedule [next|YYYY-MM-DD] DAY SHIFT USERNAME` (admins): change the weekly
+        schedule of this cycle, or of the next one (named by `next` or any date inside it)."""
+        usage = ("Usage: schedule [next|YYYY-MM-DD] DAY SHIFT USERNAME "
+                 "(e.g. schedule mon ES1 broslin1, or schedule next mon ES1 broslin1)")
+        args = cmd.split()[1:]
+        if len(args) not in (3, 4):
+            self.client.send_message(room_id, usage, parent_id=parent_id)
+            return
+
+        today = datetime.date.today()
+        this_cycle = shifts.cycle_bounds(today)
+        cycle = this_cycle
+        if len(args) == 4:
+            next_cycle = shifts.cycle_bounds(this_cycle[1] + datetime.timedelta(days=1))
+            cycle = self._pick_cycle(room_id, parent_id, args[0].lower(), this_cycle, next_cycle)
+            if not cycle:
+                return
+            args = args[1:]
+        day_s, shift_s, username = args
+        reader = self._reader_for(cycle[0])
+
+        conflict = self._weekly_pair_conflict(reader, day_s, shift_s, username)
         if conflict:
             day_name, partner = conflict
             self.client.send_message(
                 room_id,
-                f"{cmd.split()[3]} already has {partner} on {day_name}s, which overlaps "
-                f"{cmd.split()[2].upper()}. Nobody can hold both shifts of a pair.",
+                f"{username} already has {partner} on {day_name}s in this cycle, which overlaps "
+                f"{shift_s.upper()}. Nobody can hold both shifts of a pair.",
                 parent_id=parent_id
             )
             return
-        before = [[shift[1] for shift in day] for day in self.sr.schedule]
-        original_dir = os.getcwd()
-        os.chdir(os.path.join(WEBEX_DIR, 'data'))
-        result = self.sr.changeSchedule("skybot " + cmd)
-        os.chdir(original_dir)
 
-        for d, day in enumerate(self.sr.schedule):
+        before = [[shift[1] for shift in day] for day in reader.schedule]
+        result = reader.changeSchedule(f"skybot schedule {day_s} {shift_s} {username}")
+        for d, day in enumerate(reader.schedule):
             for i, shift in enumerate(day):
                 if shift[1] != before[d][i]:
-                    self._record_change('schedule', f"every {DAY_NAMES[d]}", SHIFT_NAMES[i],
-                                        before[d][i], shift[1], person_email)
+                    self._record_change('schedule', f"every {DAY_NAMES[d]} (cycle {cycle[0]})",
+                                        SHIFT_NAMES[i], before[d][i], shift[1], person_email)
+        if result == "Shift successfully set":
+            result += f" for the cycle {cycle[0]} to {cycle[1]}."
         self.client.send_message(room_id, result, parent_id=parent_id)
 
     @_with_session_lock
@@ -709,6 +762,9 @@ class SkyBotWebEx:
             status_lines.append(f"{date_str}: {status}")
 
         summary = "\n".join(["Daily checks complete", *status_lines])
+        reminder = self._schedule_reminder()
+        if reminder:
+            summary += "\n\n" + reminder
 
         if reply_room_id:
             self.client.send_message(reply_room_id, summary, parent_id=reply_parent_id)
@@ -717,6 +773,22 @@ class SkyBotWebEx:
             self.client.send_message(self.shift_calling_space_id, summary)
 
         print("Daily check complete")
+
+    def _schedule_reminder(self):
+        """A warning for the daily summary when this cycle has nobody scheduled, or when it ends
+        within 5 days and the next cycle has nobody scheduled yet. None when all is well."""
+        today = datetime.date.today()
+        first, last = shifts.cycle_bounds(today)
+        if not self._reader_for(today).hasAssignments():
+            return f"⚠️ Nobody is scheduled for this cycle ({first} to {last}). Admins: `schedule DAY SHIFT USERNAME`."
+        next_first = last + datetime.timedelta(days=1)
+        days_left = (next_first - today).days
+        if days_left <= 5 and not self._reader_for(next_first).hasAssignments():
+            next_last = shifts.cycle_bounds(next_first)[1]
+            return (f"⚠️ This schedule cycle ends in {days_left} day{'' if days_left == 1 else 's'} (last night {last}), "
+                    f"and nobody is scheduled for the next cycle ({next_first} to {next_last}) yet. "
+                    f"Admins: `schedule next DAY SHIFT USERNAME`.")
+        return None
 
     @_with_session_lock
     def obs_sess_check(self):
@@ -918,9 +990,30 @@ class SkyBotWebEx:
 
         return "\n".join(lines), emails
 
+    def _reader_for(self, date: datetime.date) -> ScheduleReader:
+        """The weekly schedule of the cycle that contains `date`. Every cycle has its own file in
+        data/schedules/, named by its first night, and starts out with every shift open. The one
+        exception is the very first run, which seeds the current cycle from the old single
+        data/schedule.csv so the existing assignments aren't lost."""
+        start = shifts.cycle_start(date)
+        if start not in self.readers:
+            os.makedirs(self.schedules_dir, exist_ok=True)
+            path = os.path.join(self.schedules_dir, f"{start}.csv")
+            reader = ScheduleReader(path, self.operators_path)
+            if not os.path.exists(path):
+                first_run = not any(name.endswith('.csv') for name in os.listdir(self.schedules_dir))
+                if (first_run and start == shifts.cycle_start(datetime.date.today())
+                        and os.path.exists(self.legacy_schedule_path)):
+                    shutil.copy(self.legacy_schedule_path, path)
+                else:
+                    reader.writeBlank()
+            reader.readScheduleFile()
+            self.readers[start] = reader
+        return self.readers[start]
+
     def _schedule_for(self, date: datetime.date) -> list:
         """Weekly schedule for a date with one-night trades/claims applied (a copy)."""
-        schedule = [list(shift) for shift in self.sr.getSchedule(date.weekday())]
+        schedule = [list(shift) for shift in self._reader_for(date).getSchedule(date.weekday())]
         for (d, i), email in self.shift_overrides.items():
             if d == date:
                 schedule[i][1] = email

@@ -115,7 +115,9 @@ def make_bot(today, clear):
     bot.changes_path = os.path.join(tempfile.mkdtemp(), "shift_changes.csv")
     bot.admins = []
     bot.ms_mode = "off"
-    bot.sr = types.SimpleNamespace(getSchedule=lambda weekday: [("ES1", "op1@umbc.edu")] + [("X", "1")] * 5)
+    bot.sr = types.SimpleNamespace(getSchedule=lambda weekday: [("ES1", "op1@umbc.edu")] + [("X", "1")] * 5,
+                                   hasAssignments=lambda: True)
+    bot._reader_for = lambda date: bot.sr  # tests give every cycle the same schedule unless they say otherwise
     bot._create_session_thread = lambda day, wc: "NEWSPACE"
     bot.permanent_space_members = []
     return bot
@@ -644,7 +646,7 @@ def test_weekly_schedule_change_is_logged():
     bot._cmd_schedule("ROOM", "schedule mon ES2 new", "me@umbc.edu")
     row = _changes(bot)[-1]
     assert (row["when"], row["shift"], row["action"], row["old_operator"], row["new_operator"]) == \
-        ("every Mon", "ES2", "schedule", "", "new@umbc.edu")
+        ("every Mon (cycle 2026-06-22)", "ES2", "schedule", "", "new@umbc.edu")
     assert bot.client.dms[-1][0] == "a@umbc.edu" and "every Mon" in bot.client.dms[-1][1]
 
     # A command that changes nothing logs nothing
@@ -703,10 +705,10 @@ def test_weekly_schedule_pair_check():
 
     # Allowed: someone else, a different day, a different pair, and unparseable input is
     # passed through for the schedule editor to reject
-    for cmd in ("schedule mon ES2 b", "schedule tue ES2 a", "schedule mon GS1 a", "schedule mon XX a", "schedule"):
+    for cmd in ("schedule mon ES2 b", "schedule tue ES2 a", "schedule mon GS1 a", "schedule mon XX a"):
         run(cmd)
     assert applied == ["skybot schedule mon ES2 b", "skybot schedule tue ES2 a", "skybot schedule mon GS1 a",
-                       "skybot schedule mon XX a", "skybot schedule"]
+                       "skybot schedule mon XX a"]
 
 
 def test_config_created_on_first_run():
@@ -893,49 +895,167 @@ def test_failed_command_tells_the_sender():
         assert "down" in str(e)
 
 
-def test_schedule_view_for_everyone():
-    D = real_dt.date
-    bot = make_bot(WED, clear=True)
-    bot.admins = ["mod@umbc.edu"]
-    week = [[["broslin1", "broslin1@umbc.edu"], ["jasonf4", "jasonf4@umbc.edu"], ["1", "1"],
-             ["1", "1"], ["solson1", "solson1@umbc.edu"], ["1", "1"]] for _ in range(7)]
-    week[2][4] = ["c305", "c305@umbc.edu"]  # Wednesday GS1
-    bot.sr = types.SimpleNamespace(schedule=week, getSchedule=lambda wd: week[wd],
-                                   changeSchedule=lambda cmd: "Shift successfully set")
+def _schedule_text(assign=None):
+    """A schedule file: {(weekday, shift index): 'user,email'}; everything else open."""
+    assign = assign or {}
+    lines = []
+    for d, name in enumerate(["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]):
+        lines.append(name)
+        lines += [assign.get((d, i), "1,1") for i in range(6)]
+    return "\n".join(lines) + "\n"
 
-    # Anyone can view; midnight shifts are hidden while they aren't running
-    bot.ms_mode = "off"
+
+def _cycle_bot(tmp, today=WED):
+    """A bot using the real per-cycle schedule files in `tmp`."""
+    bot = make_bot(today, clear=True)
+    del bot._reader_for
+    bot.schedules_dir = os.path.join(tmp, "schedules")
+    bot.legacy_schedule_path = os.path.join(tmp, "schedule.csv")
+    bot.operators_path = os.path.join(tmp, "operators.csv")
+    bot.readers = {}
+    bot.admins = ["mod@umbc.edu"]
+    return bot
+
+
+def test_cycle_calendar():
+    import shifts
+
+    D = real_dt.date
+    # Cycle starts: the 12 Table 2 dates, each moved to its closest Monday
+    starts_2026 = sorted(shifts.closest_monday(D(2026, m, d)) for m, d, _ in shifts.CYCLES)
+    assert starts_2026 == [D(2026, 1, 26), D(2026, 2, 23), D(2026, 3, 23), D(2026, 4, 27), D(2026, 5, 25),
+                           D(2026, 6, 22), D(2026, 7, 20), D(2026, 8, 24), D(2026, 9, 21), D(2026, 10, 26),
+                           D(2026, 11, 23), D(2026, 12, 21)]
+    assert all(s.weekday() == 0 for s in starts_2026)
+
+    # Bounds are contiguous four- or five-week cycles, including across the new year
+    day = D(2026, 1, 1)
+    first, last = shifts.cycle_bounds(day)
+    assert first == D(2025, 12, 22) and last == D(2026, 1, 25)
+    for _ in range(14):
+        assert (last - first).days + 1 in (28, 35), (first, last)
+        nxt_first, nxt_last = shifts.cycle_bounds(last + real_dt.timedelta(days=1))
+        assert nxt_first == last + real_dt.timedelta(days=1)
+        first, last = nxt_first, nxt_last
+    assert shifts.cycle_bounds(D(2026, 12, 17)) == (D(2026, 11, 23), D(2026, 12, 20))
+    assert shifts.cycle_bounds(D(2026, 12, 20)) == (D(2026, 11, 23), D(2026, 12, 20))
+    assert shifts.cycle_bounds(D(2026, 12, 21)) == (D(2026, 12, 21), D(2027, 1, 24))
+
+
+def test_schedules_are_per_cycle():
+    D = real_dt.date
+    tmp = tempfile.mkdtemp()
+    with open(os.path.join(tmp, "operators.csv"), "w") as f:
+        f.write("a,a@umbc.edu\nb,b@umbc.edu\nc,c@umbc.edu\n")
+    with open(os.path.join(tmp, "schedule.csv"), "w") as f:  # the old single schedule
+        f.write(_schedule_text({(0, 0): "a,a@umbc.edu", (2, 4): "c,c@umbc.edu"}))
+    bot = _cycle_bot(tmp)  # today is Wed 2026-07-08: this cycle is 06-22..07-19, the next 07-20..08-23
+    cycle_files = lambda: sorted(os.listdir(bot.schedules_dir))
+
+    # The first run seeds the current cycle from the old schedule; the next cycle starts empty
+    assert bot._reader_for(WED).getSchedule(0)[0] == ["a", "a@umbc.edu"]
+    assert cycle_files() == ["2026-06-22.csv"]
+    assert not bot._reader_for(D(2026, 7, 20)).hasAssignments()
+    assert cycle_files() == ["2026-06-22.csv", "2026-07-20.csv"]
+
+    # Everyone can look: the cycle, its dates, and whether the next cycle is scheduled
+    bot.shift_overrides = {(D(2026, 7, 9), 4): "new@umbc.edu"}
     bot.handle_message("R", "schedule", "student@umbc.edu")
     text = bot.client.sent[-1][1]
     assert "do not have permission" not in text and "@" not in text
+    assert "This schedule cycle: 2026-06-22 to 2026-07-19" in text
     lines = text.splitlines()
-    header = next(l for l in lines if "ES1" in l and "GS2" in l)
-    assert header.split() == ["ES1", "ES2", "GS1", "GS2"]
-    wed = next(l for l in lines if l.startswith("Wed"))
-    assert wed.split() == ["Wed", "broslin1", "jasonf4", "c305", "open"]
-    assert "No one-night changes right now." in text
+    assert next(l for l in lines if "ES1" in l and "GS2" in l).split() == ["ES1", "ES2", "GS1", "GS2"]  # MS hidden in July
+    assert next(l for l in lines if l.startswith("Mon")).split() == ["Mon", "a", "open", "open", "open"]
+    assert next(l for l in lines if l.startswith("Wed")).split() == ["Wed", "open", "open", "c", "open"]
+    assert "- 2026-07-09 GS1: new (weekly: open)" in text
+    assert "Next cycle: 2026-07-20 to 2026-08-23** - not scheduled yet." in text
 
-    # Midnight columns appear when they run
-    bot.ms_mode = "on"
+    # Admins edit this cycle by default, the next with `next` or any date inside it
+    bot.handle_message("R", "schedule next mon ES1 b", "mod@umbc.edu")
+    assert bot.client.sent[-1][1] == "Shift successfully set for the cycle 2026-07-20 to 2026-08-23."
+    bot.handle_message("R", "schedule 2026-07-25 tue ES1 c", "mod@umbc.edu")
+    bot.handle_message("R", "schedule mon ES2 b", "mod@umbc.edu")
+    assert bot._schedule_for(D(2026, 7, 13))[1][0] == "b"    # Mon of this cycle: ES2 set here
+    assert bot._schedule_for(D(2026, 7, 20))[0][0] == "b"    # Mon of the next cycle: ES1
+    assert bot._schedule_for(D(2026, 7, 21))[0][0] == "c"
+    assert bot._schedule_for(D(2026, 7, 20))[1][1] == "1", "the ES2 edit stayed in this cycle"
+    assert bot._schedule_for(D(2026, 7, 13))[0][0] == "a", "this cycle kept its assignments"
+
+    # Changes are logged with the cycle they belong to
+    assert [(r["when"], r["shift"], r["new_operator"]) for r in _changes(bot)] == [
+        ("every Mon (cycle 2026-07-20)", "ES1", "b@umbc.edu"), ("every Tue (cycle 2026-07-20)", "ES1", "c@umbc.edu"),
+        ("every Mon (cycle 2026-06-22)", "ES2", "b@umbc.edu")]
+
+    # The view for the next cycle, and the summary line once it has people
+    bot.handle_message("R", "schedule next", "student@umbc.edu")
+    nxt = bot.client.sent[-1][1]
+    assert "Schedule cycle 2026-07-20 to 2026-08-23" in nxt
+    assert next(l for l in nxt.splitlines() if l.startswith("Mon")).split()[:3] == ["Mon", "b", "open"]
     bot.handle_message("R", "schedule", "student@umbc.edu")
-    assert next(l for l in bot.client.sent[-1][1].splitlines() if l.startswith("Mon")).split() == [
-        "Mon", "broslin1", "jasonf4", "open", "open", "solson1", "open"]
+    assert "scheduled (`schedule next` to see it)" in bot.client.sent[-1][1]
 
-    # One-night changes show only when they differ from the weekly schedule; past ones are skipped
-    bot.shift_overrides = {(D(2026, 7, 9), 4): "new@umbc.edu", (D(2026, 7, 9), 1): "jasonf4@umbc.edu",
-                           (D(2026, 7, 1), 4): "old@umbc.edu"}
-    bot.handle_message("R", "schedule", "student@umbc.edu")
-    text = bot.client.sent[-1][1]
-    assert "- 2026-07-09 GS1: new (weekly: solson1)" in text
-    assert "ES2" not in text.split("**Changes for specific nights**")[1], "unchanged shift isn't a change"
-    assert "2026-07-01" not in text
+    # The pair rule is per cycle: b holds Monday ES1 next cycle but not this cycle's Monday ES1
+    bot.handle_message("R", "schedule next mon ES2 b", "mod@umbc.edu")
+    assert "already has ES1 on Mondays in this cycle" in bot.client.sent[-1][1]
+    assert bot._schedule_for(D(2026, 7, 20))[1][1] == "1"
 
-    # Editing the schedule is still admin-only
-    n = len(bot.client.sent)
-    bot.handle_message("R", "schedule mon ES1 student", "student@umbc.edu")
+    # Only this cycle and the next can be edited or viewed; non-admins can't edit
+    n = len(_changes(bot))
+    for cmd in ("schedule 2026-09-30 mon ES1 c", "schedule 2026-05-01 mon ES1 c", "schedule 2026-09-30"):
+        bot.handle_message("R", cmd, "mod@umbc.edu")
+        assert "Only this cycle (2026-06-22 to 2026-07-19) and the next (2026-07-20 to 2026-08-23)" in bot.client.sent[-1][1], cmd
+    bot.handle_message("R", "schedule bogus mon ES1 c", "mod@umbc.edu")
+    assert "Name a cycle with `next` or a date" in bot.client.sent[-1][1]
+    bot.handle_message("R", "schedule mon ES1", "mod@umbc.edu")
+    assert bot.client.sent[-1][1].startswith("Usage: schedule [next|YYYY-MM-DD] DAY SHIFT USERNAME")
+    bot.handle_message("R", "schedule next mon ES1 c", "student@umbc.edu")
     assert "do not have permission" in bot.client.sent[-1][1]
-    bot.handle_message("R", "schedule mon ES1 student", "mod@umbc.edu")
-    assert "Shift successfully set" in bot.client.sent[-1][1] and len(bot.client.sent) == n + 2
+    assert len(_changes(bot)) == n
+
+    # The schedules survive a restart, and an existing cycle file is never re-seeded from the old schedule
+    again = _cycle_bot(tmp)
+    assert again._schedule_for(D(2026, 7, 20))[0][0] == "b" and again._schedule_for(D(2026, 7, 13))[0][0] == "a"
+    assert again._reader_for(D(2026, 8, 24)).hasAssignments() is False
+    assert cycle_files() == ["2026-06-22.csv", "2026-07-20.csv", "2026-08-24.csv"]
+
+
+def test_schedule_ending_reminder():
+    import shifts
+
+    def bot_on(day, scheduled):
+        bot = make_bot(day, clear=True)
+        bot.shift_calling_space_id = "OBS_SESS"
+        people = types.SimpleNamespace(hasAssignments=lambda: True, getSchedule=bot.sr.getSchedule)
+        empty = types.SimpleNamespace(hasAssignments=lambda: False, getSchedule=bot.sr.getSchedule)
+        bot._reader_for = lambda date: people if shifts.cycle_start(date) in scheduled else empty
+        return bot
+
+    D = real_dt.date
+    this_cycle, next_cycle = D(2026, 6, 22), D(2026, 7, 20)  # this cycle's last night is 2026-07-19
+
+    # More than five days left, or the next cycle is already scheduled: no reminder
+    assert bot_on(D(2026, 7, 14), {this_cycle})._schedule_reminder() is None
+    assert bot_on(D(2026, 7, 15), {this_cycle, next_cycle})._schedule_reminder() is None
+
+    # From five days out until the cycle ends: a reminder naming both cycles
+    for day, left in [(D(2026, 7, 15), "5 days"), (D(2026, 7, 18), "2 days"), (D(2026, 7, 19), "1 day")]:
+        text = bot_on(day, {this_cycle})._schedule_reminder()
+        assert f"ends in {left} (last night 2026-07-19)" in text, text
+        assert "(2026-07-20 to 2026-08-23)" in text and "schedule next DAY SHIFT USERNAME" in text
+
+    # A cycle nobody is scheduled for, such as one that lapsed, is flagged right away
+    text = bot_on(D(2026, 7, 21), set())._schedule_reminder()
+    assert text.startswith("⚠️ Nobody is scheduled for this cycle (2026-07-20 to 2026-08-23).")
+
+    # The reminder goes out with the daily summary (and is absent when all is well)
+    bot = bot_on(D(2026, 7, 16), {this_cycle})
+    bot.daily_check()
+    summary = [t for room, t in bot.client.sent if room == "OBS_SESS"][-1]
+    assert summary.startswith("Daily checks complete") and "ends in 4 days" in summary
+    bot = bot_on(D(2026, 7, 16), {this_cycle, next_cycle})
+    bot.daily_check()
+    assert "ends in" not in [t for room, t in bot.client.sent if room == "OBS_SESS"][-1]
 
 
 def test_schedule_change_updates_memory():
@@ -999,7 +1119,9 @@ if __name__ == "__main__":
     test_command_logging_and_details()
     test_help_messages()
     test_roster_command()
-    test_schedule_view_for_everyone()
+    test_cycle_calendar()
+    test_schedules_are_per_cycle()
+    test_schedule_ending_reminder()
     test_drop_logs_and_emails()
     test_no_holding_both_shifts_of_a_pair()
     test_weekly_schedule_pair_check()

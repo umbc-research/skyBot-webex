@@ -10,6 +10,9 @@ PROGRESS UPDATE - 2026-12-17
   - Shift hours from the handbook calendar (shifts.py); midnight shifts follow it (auto ms).
   - data/shift_log.csv (staffed / unfilled / cancelled per shift) and data/shift_changes.csv
     (every claim/trade/drop/schedule change, also DM'd to the other admins).
+  - Schedules are per cycle (about a month; the handbook's Table 2 rows): `schedule [next] ...` edits
+    this or the next cycle, new cycles start empty, the daily summary warns from 5 days before a
+    cycle ends with nobody scheduled next, and anyone can view with `schedule`.
   - Popscope removed; dead code and the shared-parent-directory import removed.
   - Google Calendar code removed (gcal_client.py, calendar mirroring, startup series). `event add|cancel`
     and the TIMESHEETS DUE reminder post to the Events space only, as Adaptive Cards with an
