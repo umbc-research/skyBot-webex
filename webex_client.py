@@ -102,6 +102,13 @@ class WebExClient:
             self._room_blocked[room_id] = team_id in self.blocked_team_ids
         return self._room_blocked[room_id]
 
+    def send_direct_message(self, email: str, text: str, markdown: str = None) -> str:
+        """Send a 1:1 direct message to a person by email. Returns the message ID."""
+        kwargs = {"toPersonEmail": email, "text": text}
+        if markdown:
+            kwargs["markdown"] = markdown
+        return self.api.messages.create(**kwargs).id
+
     def get_message(self, message_id: str):
         """Get a message by ID."""
         return self.api.messages.get(message_id)

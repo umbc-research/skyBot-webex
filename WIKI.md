@@ -253,7 +253,8 @@ Require the sender's email to be in `AUTHORIZED_SHIFTERS`. If not authorized, bo
 | `check sessions` | Runs the 12:05 weather and session check on demand for tonight and the next two nights, with the usual session creation, cancellation, and Shift Calling updates |
 | `create session YYYY-MM-DD` | Manually creates a session space for today/tomorrow/day after |
 | `trade YYYY-MM-DD SHIFT new_email` | Trades a shift for that night (shift owner, or any authorized shifter); updates the roster, space membership, posts announcement |
-| `claim YYYY-MM-DD SHIFT` | Anyone can take an open shift for themselves (see below) |
+| `claim YYYY-MM-DD SHIFT` | Operators and shifters can take an open shift for themselves (see below) |
+| `drop YYYY-MM-DD SHIFT` | Give up a shift so coverage is requested (shift owner, or any authorized shifter); see "Shift changes" |
 | `cancel` | Cancels today's session (must be sent from inside the session space) |
 | `uncancel` | Uncancels a cancelled session (must be sent from inside the session space) |
 | `auto ms` | Midnight shifts follow the night length (the default); persists to config.csv |
@@ -312,6 +313,23 @@ Shift hours follow the UMBC Observatory Handbook, Appendix A. `shifts.py` holds 
 Each change takes effect on the Monday closest to its date every year (Monday to Thursday round back, Friday to Sunday round forward). These are the dates in the handbook's Table 2, so FY2025 matches it exactly, and later years shift by at most three days. For example, in 2025 the 11-hour class begins Monday 25 Aug instead of Tuesday 26 Aug. To change the calendar or the hours, edit `TRANSITIONS` or `CLASSES`.
 
 Midnight shifts follow the same calendar in `auto` mode (the default): MS1/MS2 appear in the roster, open-shift list and shift log only during the 13-hour and 14-15-hour classes (late October to late March). `enable ms` / `disable ms` force them on or off for every night, and `auto ms` returns to the default.
+
+### Shift changes: `drop`, the change log, and shifter DMs
+
+`drop YYYY-MM-DD SHIFT` gives up a shift (for tonight and the next two nights, like `trade`/`claim`). The shift's owner can drop their own, and an authorized shifter can drop anyone's. The shift becomes open ("Operator needed"), the person is removed from the session space unless they hold another shift that night, and a **Coverage needed** notice with the exact `claim` command is posted in the session space and in Shift Trading.
+
+Every change to a shift is recorded in `data/shift_changes.csv` (git-ignored) and sent as a WebEx direct message to every authorized shifter except the one who made it. That covers `claim`, `trade`, `drop`, and edits to the repeating weekly schedule with `schedule`. Columns:
+
+| Column | Meaning |
+|---|---|
+| `time` | When the change was made (server local time) |
+| `when` | The night (YYYY-MM-DD), or `every Mon` etc. for a weekly schedule change |
+| `shift` | ES1, ES2, MS1, MS2, GS1, GS2 |
+| `action` | `claim`, `trade`, `drop` or `schedule` |
+| `old_operator` / `new_operator` | Email, blank when the shift was or became open |
+| `by` | Who ran the command |
+
+A problem writing the log or sending a DM is logged and never stops the command. A DM that WebEx rejects is reported in the service log.
 
 ### One-night overrides
 

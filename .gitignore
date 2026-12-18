@@ -12,6 +12,7 @@ __pycache__/
 data/sessions.csv
 data/shift_overrides.csv
 data/shift_log.csv
+data/shift_changes.csv
 
 # Logs
 *.log

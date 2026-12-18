@@ -33,6 +33,7 @@ class FakeClient:
         self.sent = []  # (room_id, text)
         self.existing = {}  # space title -> id
         self.members = []  # ("add"|"remove", room_id, email)
+        self.dms = []  # (email, text)
 
     def send_message(self, room_id, text, markdown=None, files=None, parent_id=None):
         self.sent.append((room_id, text))
@@ -47,6 +48,9 @@ class FakeClient:
 
     def is_authorized(self, email, allowed):
         return email.lower() in allowed
+
+    def send_direct_message(self, email, text, markdown=None):
+        self.dms.append((email, text))
 
     def find_space_by_title(self, title):
         return self.existing.get(title)
@@ -105,6 +109,8 @@ def make_bot(today, clear):
     bot.overrides_path = os.path.join(tempfile.mkdtemp(), "shift_overrides.csv")
     bot.shift_overrides = {}
     bot.shift_log_path = os.path.join(tempfile.mkdtemp(), "shift_log.csv")
+    bot.changes_path = os.path.join(tempfile.mkdtemp(), "shift_changes.csv")
+    bot.authorized_shifters = []
     bot.ms_mode = "off"
     bot.sr = types.SimpleNamespace(getSchedule=lambda weekday: [("ES1", "op1@umbc.edu")] + [("X", "1")] * 5)
     bot._create_session_thread = lambda day, wc: "NEWSPACE"
@@ -565,6 +571,86 @@ def test_roster_command():
     assert "(0)\nnone" in bot.client.sent[-1][1]
 
 
+def _changes(bot):
+    import csv
+    with open(bot.changes_path, newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def test_drop_logs_and_emails():
+    bot = _trade_bot()
+    bot.shift_trading_space_id = "TRADE"
+    bot.authorized_shifters = ["mod@umbc.edu", "other-mod@umbc.edu"]
+    bot.client.mention_person = lambda e: f"@{e}"
+
+    # A stranger can't drop someone else's shift; an open shift can't be dropped
+    bot.handle_message("ROOM", "drop 2026-07-08 ES1", "stranger@umbc.edu", "m")
+    bot.handle_message("ROOM", "drop 2026-07-08 ES2", "op1@umbc.edu", "m")
+    texts = [t for room, t in bot.client.sent]
+    assert any("not scheduled" in t for t in texts) and any("already open" in t for t in texts)
+    assert bot._schedule_for(WED)[0][1] == "op1@umbc.edu" and not bot.client.dms
+
+    # The owner drops: shift opens, coverage is requested in the session space and Shift Trading
+    bot.client.sent.clear()
+    bot.handle_message("ROOM", "drop 2026-07-08 es1", "op1@umbc.edu", "m")
+    assert bot._schedule_for(WED)[0][1] == "1"
+    assert ("remove", "SPACE1", "op1@umbc.edu") in bot.client.members
+    in_space = [t for room, t in bot.client.sent if room == "SPACE1"]
+    assert any("Coverage needed" in t and "claim 2026-07-08 ES1" in t for t in in_space)
+    assert any("Coverage needed" in t and "claim 2026-07-08 ES1" in t for room, t in bot.client.sent if room == "TRADE")
+    assert any("given up ES1" in t for room, t in bot.client.sent if room == "ROOM")
+    assert any("Operator needed" in t for t in in_space if "Updated schedule" in t)
+
+    # Logged to the CSV and DM'd to every authorized shifter
+    row = _changes(bot)[-1]
+    assert (row["when"], row["shift"], row["action"], row["old_operator"], row["new_operator"], row["by"]) == \
+        ("2026-07-08", "ES1", "drop", "op1@umbc.edu", "", "op1@umbc.edu")
+    assert [e for e, _ in bot.client.dms] == ["mod@umbc.edu", "other-mod@umbc.edu"]
+    text = bot.client.dms[0][1]
+    assert "Coverage needed" in text and "ES1" in text and "2026-07-08" in text and "op1@umbc.edu" in text
+
+    # Tonight's shift log reflects the open shift
+    assert next(r for r in _log_rows(bot) if r["shift"] == "ES1")["outcome"] == "unfilled"
+
+    # Claim and trade are logged and DM'd too; a shifter can drop anyone's shift, and the
+    # shifter who made the change is not DM'd about it
+    bot.client.dms.clear()
+    bot.handle_message("ROOM", "claim 2026-07-08 ES1", "new@umbc.edu", "m")
+    bot.handle_message("ROOM", "trade 2026-07-08 ES1 x@umbc.edu", "new@umbc.edu", "m")
+    bot.handle_message("ROOM", "drop 2026-07-08 ES1", "mod@umbc.edu", "m")
+    assert [r["action"] for r in _changes(bot)] == ["drop", "claim", "trade", "drop"]
+    assert [e for e, _ in bot.client.dms] == [
+        "mod@umbc.edu", "other-mod@umbc.edu",   # claim by new@
+        "mod@umbc.edu", "other-mod@umbc.edu",   # trade by new@
+        "other-mod@umbc.edu",                   # drop by mod@ (not sent to mod@)
+    ]
+    assert "Shift claim" in bot.client.dms[0][1] and "Shift trade" in bot.client.dms[2][1]
+    assert _changes(bot)[-1]["old_operator"] == "x@umbc.edu" and _changes(bot)[-1]["by"] == "mod@umbc.edu"
+
+
+def test_weekly_schedule_change_is_logged():
+    bot = make_bot(WED, clear=True)
+    bot.authorized_shifters = ["a@umbc.edu"]
+    week = [[["ES1", "old@umbc.edu"]] + [["X", "1"]] * 5 for _ in range(7)]
+
+    def change(cmd):
+        week[0][1] = ["new", "new@umbc.edu"]  # Monday ES2 gets assigned
+        return "Shift successfully set"
+
+    bot.sr = types.SimpleNamespace(schedule=week, changeSchedule=change)
+    bot._cmd_schedule("ROOM", "schedule mon ES2 new", "me@umbc.edu")
+    row = _changes(bot)[-1]
+    assert (row["when"], row["shift"], row["action"], row["old_operator"], row["new_operator"]) == \
+        ("every Mon", "ES2", "schedule", "", "new@umbc.edu")
+    assert bot.client.dms[-1][0] == "a@umbc.edu" and "every Mon" in bot.client.dms[-1][1]
+
+    # A command that changes nothing logs nothing
+    n = len(_changes(bot))
+    bot.sr.changeSchedule = lambda cmd: "Operator UMBC ID does not exist"
+    bot._cmd_schedule("ROOM", "schedule mon ES2 nobody", "me@umbc.edu")
+    assert len(_changes(bot)) == n
+
+
 def test_schedule_change_updates_memory():
     # changeSchedule() must update self.schedule in-memory, not just the CSV on
     # disk, or a running bot keeps using the old assignment until restarted.
@@ -626,6 +712,8 @@ if __name__ == "__main__":
     test_command_logging_and_details()
     test_help_messages()
     test_roster_command()
+    test_drop_logs_and_emails()
+    test_weekly_schedule_change_is_logged()
     test_shift_hours_table()
     test_auto_midnight_shifts_and_hours()
     test_schedule_change_updates_memory()
