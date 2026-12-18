@@ -11,6 +11,9 @@ PROGRESS UPDATE - 2026-12-17
   - data/shift_log.csv (staffed / unfilled / cancelled per shift) and data/shift_changes.csv
     (every claim/trade/drop/schedule change, also DM'd to the other authorized shifters).
   - Popscope removed; dead code and the shared-parent-directory import removed.
+  - Google Calendar code removed (gcal_client.py, calendar mirroring, startup series). `event add|cancel`
+    and the TIMESHEETS DUE reminder post to the Events space only, as Adaptive Cards with an
+    "Add to Google Calendar" link button (a URL; no Google API).
 
 PROGRESS UPDATE - 2026-08-20
 ----------------------------
@@ -18,11 +21,10 @@ PROGRESS UPDATE - 2026-08-20
   - AUTHORIZED_SHIFTERS set to the 4 admins; SCHEDULE_COORDINATOR_EMAIL = vpalaci2@umbc.edu.
   - data/schedule.csv rebuilt from the latest GitHub schedule (origin/main).
   - "Events" space created (mimics the Discord event tab). WEBEX_EVENTS_SPACE_ID set.
-  - Events + Google Calendar: NEW gcal_client.py + events_manager.py.
+  - Events: NEW events_manager.py (the Google Calendar part was removed 2026-12-17).
       * Events are for OBSERVATORY events (open house, tours, timesheets) - NOT sessions.
-      * `event add YYYY-MM-DD HH:MM[-HH:MM] <title>` (shifter-only) posts a card + calendar event.
+      * `event add YYYY-MM-DD HH:MM[-HH:MM] <title>` (shifter-only) posts a card to the Events space.
       * Biweekly "TIMESHEETS DUE" reminder auto-posts every other Monday 08:00 (self-renewing).
-      * Google Calendar writes no-op until GOOGLE_SERVICE_ACCOUNT_FILE + GOOGLE_CALENDAR_ID are set.
   - "Operator needed" now posts an open-shifts callout to the Shift Trading space (no role ping).
   - Uncancel now @-mentions the coordinator (vpalaci2) to recreate the calendar shifts.
   - Deliberately NOT doing: per-shift session calendar events / partial cancellation
@@ -30,14 +32,12 @@ PROGRESS UPDATE - 2026-08-20
 
   Remaining (owners noted):
     - Fresh bot token + permanent hosting: ROY.
-    - Google service account + calendar sharing, then fill the two GOOGLE_* env vars.
     - Engineering/ops notification space: BACKLOG (user to set up). Email: dropped (shifters get DMs).
 
   Later additions (2026-08-20, cont.):
     - `event cancel YYYY-MM-DD HH:MM[-HH:MM] <title>` added (mirrors `event add`).
-    - Timesheets now a native recurring Google Calendar series (RRULE, every other Monday)
-      created once on startup via ensure_timesheets_series() (idempotent, id=timesheetsdue).
-      The biweekly job posts the Events-space card only (calendar=False) to avoid duplicates.
+    - Timesheets reminder posts an Events-space card every other Monday (the calendar series
+      from this date was removed 2026-12-17).
     - Auto-archive on cancel: MANUAL (admin-operators do it) - see open questions below.
     - Fixed _post_schedule() leaving cwd in data/ (removed an unnecessary os.chdir).
 
@@ -63,13 +63,8 @@ Not Ported:
   [x] Weekend/Friday auto-cancellation in daily_check
       (implemented matching Discord behavior; remove if Friday meeting says
       weekend sessions should stay)
-  [ ] Google Calendar integration - cancel/uncancel shifts on calendar when session is cancelled
-      Original Discord bot deleted scheduled events from a connected Discord server (which synced
-      to a Google Calendar via a third-party integration). WebEx has no equivalent hook.
-      Options to investigate:
-        - Google Calendar API directly (create/delete events via service account)
-        - Webhook from WebEx → Google Apps Script → Calendar
-        - Manual process: bot notifies coordinator to update calendar (simplest fallback)
+  [~] Google Calendar integration - DROPPED 2026-12-17: all Google Calendar code was removed.
+      The coordinator updates the shift calendar by hand; uncancel pings them.
 
 Untested Flows:
   [x] Daily check end-to-end: session space creation, operator @mentions, weather post
@@ -206,10 +201,9 @@ DISCORD → WEBEX FEATURE GAP AUDIT
       calendar manually; uncancel pings them to do so. Discord's per-shift partial
       cancellation (main.py:326-403) is therefore intentionally NOT ported.
 
-  [x] Google Calendar: OBSERVATORY events (open house, tours, timesheets)
-      DONE (code): gcal_client.py + events_manager.py. `event add` command creates a calendar
-      event + Events-space card; biweekly TIMESHEETS DUE reminder auto-posts. Calendar writes
-      are live once GOOGLE_SERVICE_ACCOUNT_FILE + GOOGLE_CALENDAR_ID are set (else Events-space only).
+  [~] Google Calendar: OBSERVATORY events (open house, tours, timesheets)
+      REMOVED 2026-12-17: `event add|cancel` and the TIMESHEETS DUE reminder post cards to the
+      Events space only.
 
 --- COMMANDS / BEHAVIOR ---
 

@@ -62,7 +62,8 @@ class WebExClient:
         text: str,
         markdown: str = None,
         parent_id: str = None,
-        files: list = None
+        files: list = None,
+        attachments: list = None
     ) -> str:
         """
         Send a message to a space.
@@ -73,6 +74,7 @@ class WebExClient:
             markdown: Optional markdown-formatted message
             parent_id: Optional parent message ID (for threading)
             files: Optional list of file URLs to attach (images, etc.)
+            attachments: Optional content attachments, e.g. an Adaptive Card
 
         Returns:
             The message ID of the sent message
@@ -88,6 +90,8 @@ class WebExClient:
             kwargs["parentId"] = parent_id
         if files:
             kwargs["files"] = files
+        if attachments:
+            kwargs["attachments"] = attachments
 
         message = self.api.messages.create(**kwargs)
         return message.id

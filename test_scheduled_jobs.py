@@ -11,6 +11,7 @@ import types
 import webex_main
 from webex_main import SkyBotWebEx
 from session_manager import SessionStateManager
+from events_manager import EventsManager
 
 
 class FakeDate(real_dt.date):
@@ -23,7 +24,7 @@ class FakeDate(real_dt.date):
 
 # Point webex_main's datetime at a shim so tests control "today"
 webex_main.datetime = types.SimpleNamespace(
-    date=FakeDate, timedelta=real_dt.timedelta, datetime=real_dt.datetime
+    date=FakeDate, timedelta=real_dt.timedelta, datetime=real_dt.datetime, time=real_dt.time
 )
 
 
@@ -33,9 +34,12 @@ class FakeClient:
         self.existing = {}  # space title -> id
         self.members = []  # ("add"|"remove", room_id, email)
         self.dms = []  # (email, text)
+        self.cards = []  # (room_id, attachments)
 
-    def send_message(self, room_id, text, markdown=None, files=None, parent_id=None):
+    def send_message(self, room_id, text, markdown=None, files=None, parent_id=None, attachments=None):
         self.sent.append((room_id, text))
+        if attachments:
+            self.cards.append((room_id, attachments))
 
     def add_person_to_space(self, room_id, email):
         self.members.append(("add", room_id, email))
@@ -764,6 +768,94 @@ def test_webhook_routes_messages_to_the_bot():
         webhook_server._bot = real_bot
 
 
+def test_events_commands_and_timesheets_reminder():
+    import json
+    from urllib.parse import parse_qs, urlparse
+
+    D = real_dt.date
+    bot = make_bot(WED, clear=True)
+    bot.authorized_shifters = ["mod@umbc.edu"]
+    bot.events = EventsManager(bot.client, "EVENTS")
+    say = lambda text, who="mod@umbc.edu": bot.handle_message("R", text, who)
+    cards = lambda: [att[0]["content"] for room, att in bot.client.cards if room == "EVENTS"]
+    facts = lambda card: {f["title"]: f["value"] for f in card["body"][1]["facts"]}
+    posted = lambda: [t for room, t in bot.client.sent if room == "EVENTS"]
+
+    # add: an Adaptive Card with an Add to Google Calendar button, plus plain-text fallback
+    say("skyBot Event Add 2026-09-15 18:00-20:00 Open House")  # titles keep their capitalization
+    card = cards()[-1]
+    assert bot.client.cards[-1][1][0]["contentType"] == "application/vnd.microsoft.card.adaptive"
+    assert card["type"] == "AdaptiveCard" and card["version"] == "1.3" and card["body"][0]["text"] == "Open House"
+    assert facts(card) == {"When": "Tue Sep 15, 2026 · 6:00 PM – 8:00 PM", "Where": "UMBC Observatory"}
+    assert posted()[-1] == "📅 Open House - Tue Sep 15, 2026 · 6:00 PM – 8:00 PM"
+    (action,) = card["actions"]
+    assert action["type"] == "Action.OpenUrl" and action["title"] == "Add to Google Calendar"
+    url = urlparse(action["url"])
+    query = {k: v[0] for k, v in parse_qs(url.query).items()}
+    assert (url.scheme, url.netloc, url.path) == ("https", "calendar.google.com", "/calendar/render")
+    assert query == {"action": "TEMPLATE", "text": "Open House", "dates": "20260915T180000/20260915T200000",
+                     "ctz": "America/New_York", "location": "UMBC Observatory"}
+    json.dumps(card)  # the card must be serializable as is
+    assert bot.client.sent[-1] == ("R", "Added 'Open House' on 2026-09-15 to the Events space.")
+
+    # a single start time means a one-hour event; cancel posts a cancellation card with no button
+    say("event add 2026-09-16 19:30 Tour")
+    assert facts(cards()[-1])["When"] == "Wed Sep 16, 2026 · 7:30 PM – 8:30 PM"
+    say("event cancel 2026-09-16 19:30 Tour")
+    card = cards()[-1]
+    assert card["body"][0]["text"] == "CANCELLED: Tour" and card["body"][0]["color"] == "Attention"
+    assert "actions" not in card and posted()[-1].startswith("CANCELLED: Tour")
+    assert bot.client.sent[-1][1] == "Cancelled 'Tour' on 2026-09-16 in the Events space."
+
+    # bad input gets the usage text and posts nothing; non-shifters are refused
+    n = len(cards())
+    say("event add tomorrow 18:00 Party")
+    say("event")
+    assert sum("Usage: event add|cancel" in t for room, t in bot.client.sent) == 2 and len(cards()) == n
+    say("event add 2026-09-15 18:00 Party", who="stranger@umbc.edu")
+    assert len(cards()) == n and "do not have permission" in bot.client.sent[-1][1]
+
+    # with no Events space configured the command still confirms, without posting a card
+    bot = make_bot(WED, clear=True)
+    bot.authorized_shifters = ["mod@umbc.edu"]
+    bot.events = EventsManager(bot.client, None)
+    bot.handle_message("R", "event add 2026-09-15 18:00 Open House", "mod@umbc.edu")
+    assert [room for room, t in bot.client.sent] == ["R"] and bot.client.cards == []
+
+    # Timesheets reminder: due every other Monday from the 2026-08-24 anchor, nothing otherwise
+    for day, due in [(D(2026, 8, 24), True), (D(2026, 8, 31), False), (D(2026, 9, 7), True),
+                     (D(2026, 9, 8), False)]:  # last one is a Tuesday
+        bot = make_bot(day, clear=True)
+        bot.events = EventsManager(bot.client, "EVENTS")
+        bot.timesheets_reminder()
+        assert bool(cards()) == due, day
+        if due:
+            card = cards()[0]
+            assert card["body"][0]["text"] == "TIMESHEETS DUE" and "8:00 AM" in facts(card)["When"]
+            assert "Where" not in facts(card) and "location" not in card["actions"][0]["url"]
+
+
+def test_google_calendar_link_encoding():
+    from urllib.parse import parse_qs, urlparse
+    from events_manager import google_calendar_link
+
+    start = real_dt.datetime(2026, 12, 5, 9, 0)
+    url = google_calendar_link("Q&A: Stars #1", start, start + real_dt.timedelta(hours=2),
+                               location="Room 101, ILSB", description="Bring a coat & snacks")
+    query = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+    assert query["text"] == "Q&A: Stars #1" and query["location"] == "Room 101, ILSB"
+    assert query["details"] == "Bring a coat & snacks" and query["dates"] == "20261205T090000/20261205T110000"
+    assert " " not in url and "#" not in url
+
+
+def test_link_session_keeps_space_id_case():
+    bot = make_bot(WED, clear=True)
+    bot.authorized_shifters = ["mod@umbc.edu"]
+    space = "Y2lzY29zcGFyazovL3VzL1JPT00vNjE2YTQyZTAtZmE2OS0xMWYxLWE2Y2U"  # WebEx IDs are case-sensitive
+    bot.handle_message("R", f"link session 2026-07-08 {space}", "mod@umbc.edu")
+    assert bot.state.get_session_for_day(1)["parent_id"] == space
+
+
 def test_schedule_change_updates_memory():
     # changeSchedule() must update self.schedule in-memory, not just the CSV on
     # disk, or a running bot keeps using the old assignment until restarted.
@@ -830,6 +922,9 @@ if __name__ == "__main__":
     test_weekly_schedule_pair_check()
     test_config_created_on_first_run()
     test_webhook_routes_messages_to_the_bot()
+    test_events_commands_and_timesheets_reminder()
+    test_google_calendar_link_encoding()
+    test_link_session_keeps_space_id_case()
     test_weekly_schedule_change_is_logged()
     test_shift_hours_table()
     test_auto_midnight_shifts_and_hours()

@@ -29,9 +29,8 @@ webex_main.py       — SkyBotWebEx class: all command logic, scheduled tasks, s
 webex_client.py     — Thin wrapper around webexteamssdk (send messages, manage spaces/members)
 session_manager.py  — SessionManager: posts to session spaces
                     — SessionStateManager: reads/writes sessions.csv (tracks active sessions)
-events_manager.py   — EventsManager: posts event cards to the Events space + mirrors to Google Calendar
+events_manager.py   — EventsManager: posts event cards to the Events space
                       (observatory events: open house, tours, timesheets — NOT observing sessions)
-gcal_client.py      — Google Calendar API wrapper (service account); no-ops if unconfigured
 webhook_server.py   — Flask app: receives incoming WebEx webhook POSTs, routes to bot
 WeatherCompiler.py  — Fetches NOAA + ClearOutside data, computes cloud cover forecasts
 ScheduleReader.py   — Reads/writes the shift schedule from schedule.csv
@@ -122,8 +121,7 @@ Write sessions.csv
 
 ### timesheets_reminder — Mondays 08:00 (self-gated to biweekly)
 
-Posts a **TIMESHEETS DUE** event to the Events space (and Google Calendar if enabled)
-every other Monday. The cron fires every Monday; the method gates itself to biweekly:
+Posts a **TIMESHEETS DUE** card (with the Add to Google Calendar button) to the Events space every other Monday. The cron fires every Monday; the method gates itself to biweekly:
 
 ```
 today.weekday() != 0                          → skip (not Monday)
@@ -133,13 +131,7 @@ today.weekday() != 0                          → skip (not Monday)
 `TIMESHEETS_ANCHOR = 2026-08-24` (a known due Monday, from the original Discord event).
 To shift the cadence, change the anchor to any due Monday.
 
-**Two mechanisms, split by medium:**
-- **Google Calendar:** one native recurring event (RRULE `FREQ=WEEKLY;INTERVAL=2;BYDAY=MO`)
-  created once at startup by `ensure_timesheets_series()`. It uses a fixed event id
-  (`timesheetsdue`) so re-creating on every restart is idempotent (a 409 = already exists).
-  No-op if calendar is disabled.
-- **Events space:** `timesheets_reminder` posts the card per occurrence with `calendar=False`
-  (WebEx messages can't recur natively), so it doesn't duplicate the calendar series.
+WebEx messages can't recur natively, so the weekly cron job posts each occurrence's card.
 
 ---
 
@@ -261,7 +253,7 @@ Require the sender's email to be in `AUTHORIZED_SHIFTERS`. If not authorized, bo
 | `enable ms` / `disable ms` | Force midnight shifts on or off for every night until `auto ms`; persists to config.csv |
 | `schedule DAY SHIFT USERNAME` | Updates the schedule CSV (e.g. `schedule mon ES1 broslin1`) |
 | `link session YYYY-MM-DD SPACE_ID` | Re-links the bot to an existing session space (recovery if sessions.csv is out of sync) |
-| `event add\|cancel YYYY-MM-DD HH:MM[-HH:MM] <title>` | Adds or cancels an observatory event (open house, tour, etc.) on the Events space + Google Calendar |
+| `event add\|cancel YYYY-MM-DD HH:MM[-HH:MM] <title>` | Adds or cancels an observatory event (open house, tour, etc.) on the Events space |
 
 ### `event add` / `event cancel` command detail
 
@@ -269,12 +261,14 @@ Format: `event add|cancel YYYY-MM-DD HH:MM[-HH:MM] <title>`
 
 - Time may be a single start (`18:00`, defaults to a 1-hour event) or a range (`18:00-20:00`).
 - Title is everything after the time (spaces allowed).
-- **add:** posts a card to the Events space (`WEBEX_EVENTS_SPACE_ID`) and, if Google Calendar
-  is configured, creates a matching calendar event.
-- **cancel:** deletes calendar events in that window whose summary matches the title, and
-  posts a strikethrough "CANCELLED" card. Give the same date/time you used to add it.
-- The confirmation states which mode ran ("calendar + Events space" vs "Events space
-  (calendar disabled)").
+- **add:** posts an Adaptive Card to the Events space (`WEBEX_EVENTS_SPACE_ID`) showing the title,
+  when, and where, with an **Add to Google Calendar** button. The button just opens a Google
+  Calendar link with the event filled in (no Google account or API access is needed on the bot's
+  side). Times are read as `America/New_York` (`EVENT_TIMEZONE` in `events_manager.py`). Clients that
+  can't show cards see a one-line text version. Without the Events space set the command still
+  confirms, but no card is posted.
+- **cancel:** posts a red "CANCELLED" card with no button. The earlier card is not removed.
+- The title keeps the capitalization you typed.
 - For observatory happenings only — NOT observing sessions. The biweekly TIMESHEETS DUE
   reminder ([Section 3](#3-scheduled-jobs)) uses the same path automatically.
 
@@ -391,8 +385,6 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | `WEBEX_SHIFT_TRADING_SPACE_ID` | Space where shift rosters are posted when a session space is created |
 | `WEBEX_EVENTS_SPACE_ID` | "Events" space for observatory event cards (open house, tours, timesheets); cards skipped if unset |
 | `BLOCKED_TEAM_IDS` | Comma-separated team IDs the bot must never write to (posts to spaces in those teams are skipped and logged; those spaces are never adopted) |
-| `GOOGLE_SERVICE_ACCOUNT_FILE` | Path to the Google service-account JSON key (optional; calendar writes no-op if unset) |
-| `GOOGLE_CALENDAR_ID` | Calendar to write events to (e.g. `observatory@umbc.edu`); required alongside the key for calendar writes |
 | `WEBHOOK_URL` | Full public HTTPS URL that forwards to the bot's `/webhook` (e.g. `https://obs-web.rs.umbc.edu/webhook`); the bot registers it with WebEx exactly as written |
 | `FLASK_PORT` | Port Flask listens on (default: 8080) |
 | `AUTHORIZED_SHIFTERS` | Comma-separated emails of mods/shift leads who can use restricted commands |
@@ -557,7 +549,7 @@ The following features exist in the Discord bot (`main.py`) but are not yet impl
 |---|---|
 | Day-of auto-cancellation in daily_check | **Implemented** — day 1 bad weather now cancels, not just "Looks bad" |
 | Weekend/Friday auto-cancellation | **Implemented** — matches Discord; remove if meeting decides weekend sessions happen |
-| Google Calendar — observatory events (open house/tours/timesheets) | **Implemented** — `event add` + biweekly timesheets via `events_manager.py`/`gcal_client.py`; live once `GOOGLE_*` env vars set |
+| Google Calendar — observatory events (open house/tours/timesheets) | **Removed** — `event add` and the timesheets reminder post to the Events space only |
 | Google Calendar — session/shift events | **Intentionally not ported** — coordinator manages shift calendar manually; uncancel pings them |
 | Per-shift partial cancellation (ES/MS/GS) | **Dropped** — followed from the decision above |
 | Coordinator ping on uncancel | **Implemented** — `_cmd_uncancel` @-mentions `SCHEDULE_COORDINATOR_EMAIL` |
