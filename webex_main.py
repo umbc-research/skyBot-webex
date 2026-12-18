@@ -25,10 +25,7 @@ from webhook_server import app, set_bot
 
 # Store directories
 WEBEX_DIR = os.path.dirname(os.path.abspath(__file__))
-PARENT_DIR = os.path.join(WEBEX_DIR, '..')
 
-# Add parent directory to path for importing shared modules
-sys.path.insert(0, PARENT_DIR)
 from WeatherCompiler import WeatherCompiler
 from ScheduleReader import ScheduleReader
 import shifts
@@ -162,7 +159,6 @@ class SkyBotWebEx:
         room_id: str,
         message_text: str,
         person_email: str,
-        message_id: str,
         parent_id: str = None
     ):
         """
@@ -172,7 +168,6 @@ class SkyBotWebEx:
             room_id: Space where message was sent
             message_text: The message content
             person_email: Email of sender
-            message_id: ID of the message
             parent_id: Parent message ID if this is a reply
         """
         # WebEx strips the @mention in group spaces, so the bot may receive

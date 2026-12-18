@@ -96,18 +96,3 @@ def generateTempList():
     temps2 = extract_temps_from_soup(soup2)
 
     return temps1 + temps2
-
-
-
-if __name__ == '__main__':
-    noaa_times, noaa_cloud = get_noaa_forecast()
-    co_times, co_cloud = get_clearoutside_forecast()
-    paired = pair_forecasts(noaa_times, noaa_cloud, co_cloud)
-
-    with open("output_comparison.txt", "w") as f:
-        f.write("Time | NOAA Cloud Cover | ClearOutside Cloud Cover\n")
-        f.write("-----|------------------|-------------------------\n")
-        for t, n, c in paired:
-            f.write(f"{t}   | {n:>16}% | {c:>23}%\n")
-
-    print("Output saved to output_comparison.txt")

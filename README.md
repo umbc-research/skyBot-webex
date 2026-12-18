@@ -1,34 +1,54 @@
-[proutyr1@obs-web ~]$ python -m venv skyBot-webex-venv
-[proutyr1@obs-web ~]$ source skyBot-webex-venv/bin/activate
-(skyBot-webex-venv) [proutyr1@obs-web ~]$ pip install -r skyBot-webex/requirements.txt 
+# SkyBot WebEx
 
+A WebEx bot for the UMBC Observatory. Every day it checks the NOAA/ClearOutside cloud-cover
+forecast for the next three nights, creates a space for each night we can observe, posts the
+shift roster and weather, and lets operators claim, trade and drop shifts from chat.
 
-/usr/lib/systemd/system/skybot-webex.service
+Commands: send `@skyBot help` in WebEx. Full documentation is in [WIKI.md](WIKI.md) and a
+file-by-file overview is in [OVERVIEW.txt](OVERVIEW.txt).
+
+## Setup
+
+```
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env     # then fill in the bot token, space IDs and authorized shifters
+python webex_main.py
+```
+
+The bot receives messages through a WebEx webhook, so `WEBHOOK_URL` must be a public HTTPS URL
+that forwards `/webhook` to the bot's port (`FLASK_PORT`, default 8080). On startup the bot
+registers that webhook itself.
+
+## Running as a service
+
+Example systemd unit (adjust the user and paths). `PYTHONUNBUFFERED=1` makes log lines appear
+in `journalctl` right away.
+
 ```
 [Unit]
-Description=Discord Bot Service (Webex)
+Description=SkyBot WebEx bot
 After=network.target
 
 [Service]
-# User and group under which the service will run
-User=proutyr1
-Group=general
-
-# Working directory of the bot
-WorkingDirectory=/home/proutyr1/skyBot-webex/
-
-# Command to activate virtual environment and run the bot
-ExecStart=/bin/bash -c 'source /home/proutyr1/skyBot-webex-venv && python webex_main.py'
-
-# Restart the bot if it crashes
+User=<service user>
+WorkingDirectory=/path/to/skyBot
+ExecStart=/path/to/venv/bin/python webex_main.py
 Restart=always
 RestartSec=3
-
-# Environment variables (if needed)
 Environment=PYTHONUNBUFFERED=1
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-Replaced .env file from Ben's : NEED TO GET NEW TOKEN FROM CHRIS M.
+Follow the log with `sudo journalctl -u <service name> -f`.
+
+## Tests
+
+```
+python test_scheduled_jobs.py
+```
+
+The checks run offline with fake weather, dates and WebEx clients.

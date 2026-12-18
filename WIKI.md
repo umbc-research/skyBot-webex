@@ -393,7 +393,7 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | `BLOCKED_TEAM_IDS` | Comma-separated team IDs the bot must never write to (posts to spaces in those teams are skipped and logged; those spaces are never adopted) |
 | `GOOGLE_SERVICE_ACCOUNT_FILE` | Path to the Google service-account JSON key (optional; calendar writes no-op if unset) |
 | `GOOGLE_CALENDAR_ID` | Calendar to write events to (e.g. `observatory@umbc.edu`); required alongside the key for calendar writes |
-| `WEBHOOK_URL` | Public HTTPS base URL (e.g. ngrok URL); bot registers `{WEBHOOK_URL}/webhook` with WebEx |
+| `WEBHOOK_URL` | Full public HTTPS URL that forwards to the bot's `/webhook` (e.g. `https://obs-web.rs.umbc.edu/webhook`); the bot registers it with WebEx exactly as written |
 | `FLASK_PORT` | Port Flask listens on (default: 8080) |
 | `AUTHORIZED_SHIFTERS` | Comma-separated emails of mods/shift leads who can use restricted commands |
 | `SCHEDULE_COORDINATOR_EMAIL` | Email of schedule coordinator (default: coordinator@umbc.edu) |
@@ -444,7 +444,7 @@ See [Section 8](#8-configuration--environment).
 
 ## 10. Shared Modules
 
-These live in the parent directory (`C:\Users\Proxi\skyBot\`) and are also copied into `skybot-webex/`. The bot imports from the parent via `sys.path.insert(0, PARENT_DIR)`.
+These live in this repository next to `webex_main.py`; the bot imports them directly.
 
 ### `WeatherCompiler.py`
 
@@ -488,13 +488,12 @@ Scrapes NOAA digital forecast pages and ClearOutside. Called internally by `Weat
 
 Run `list_spaces.py` (standalone utility in `skybot-webex/`) to list all spaces and teams the bot is currently a member of. Update `.env` accordingly.
 
-### Webhook stopped working (ngrok restarted)
+### Webhook stopped working (URL changed)
 
-1. Get the new ngrok URL.
+1. Get the new public URL (it must end in `/webhook`).
 2. Update `WEBHOOK_URL` in `.env`.
 3. Restart the bot — on startup it calls `delete_all_webhooks()` then `create_webhook()` with the new URL automatically.
 
-Alternatively, POST to `/setup-webhook` endpoint on the running bot to re-register without restarting.
 
 ### Bot is not receiving messages
 

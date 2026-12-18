@@ -110,13 +110,3 @@ class ScheduleReader:
 
     def getSchedule(self,day):
         return self.schedule[day]
-            
-    
-
-if __name__ == "__main__":
-    sr = ScheduleReader()
-    #sr.readOperatorFile()
-    #print(sr.getDiscordIds(["broslin1","jhickey1",'','',"ssilva3","broslin1"]))
-    sr.readScheduleFile()
-    #print(sr.schedule)
-    sr.changeSchedule("skybot schedule mon ES1 broslin1")

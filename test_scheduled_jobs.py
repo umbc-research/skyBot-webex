@@ -304,7 +304,7 @@ def _trade_bot():
 
 def test_claim_open_shift():
     bot = _trade_bot()
-    bot.handle_message("ROOM", "claim 2026-07-08 es2", "new@umbc.edu", "m")
+    bot.handle_message("ROOM", "claim 2026-07-08 es2", "new@umbc.edu")
     assert bot._schedule_for(WED)[1][1] == "new@umbc.edu"
     assert ("add", "SPACE1", "new@umbc.edu") in bot.client.members
     assert any("Claimed" in t for room, t in bot.client.sent if room == "ROOM")
@@ -313,23 +313,23 @@ def test_claim_open_shift():
 
     # A second person cannot take it; an assigned shift cannot be claimed
     bot.client.sent.clear()
-    bot.handle_message("ROOM", "claim 2026-07-08 ES2", "other@umbc.edu", "m")
-    bot.handle_message("ROOM", "claim 2026-07-08 ES1", "other@umbc.edu", "m")
+    bot.handle_message("ROOM", "claim 2026-07-08 ES2", "other@umbc.edu")
+    bot.handle_message("ROOM", "claim 2026-07-08 ES1", "other@umbc.edu")
     assert bot._schedule_for(WED)[1][1] == "new@umbc.edu" and bot._schedule_for(WED)[0][1] == "op1@umbc.edu"
     assert sum("already assigned" in t for room, t in bot.client.sent) == 2
 
     # Not in operators.csv -> refused, nothing changes (email match is case-insensitive for listed ones)
     bot.client.sent.clear()
-    bot.handle_message("ROOM", "claim 2026-07-08 GS1", "stranger@umbc.edu", "m")
+    bot.handle_message("ROOM", "claim 2026-07-08 GS1", "stranger@umbc.edu")
     assert bot._schedule_for(WED)[4][1] == "1"
     assert any("Only operators and shifters" in t for room, t in bot.client.sent)
-    bot.handle_message("ROOM", "claim 2026-07-08 GS1", "OTHER@umbc.edu", "m")
+    bot.handle_message("ROOM", "claim 2026-07-08 GS1", "OTHER@umbc.edu")
     assert bot._schedule_for(WED)[4][1] == "other@umbc.edu"
     bot.shift_overrides.pop((WED, 4))
     bot._save_overrides()
 
     # An authorized shifter who is not in operators.csv can claim too
-    bot.handle_message("ROOM", "claim 2026-07-08 GS2", "mod@umbc.edu", "m")
+    bot.handle_message("ROOM", "claim 2026-07-08 GS2", "mod@umbc.edu")
     assert bot._schedule_for(WED)[5][1] == "mod@umbc.edu"
     bot.shift_overrides.pop((WED, 5))
     bot._save_overrides()
@@ -351,26 +351,26 @@ def test_claim_open_shift():
 def test_trade_permissions():
     bot = _trade_bot()
     # Stranger can't trade someone else's shift; told to claim an open one
-    bot.handle_message("ROOM", "trade 2026-07-08 ES1 x@umbc.edu", "stranger@umbc.edu", "m")
-    bot.handle_message("ROOM", "trade 2026-07-08 ES2 x@umbc.edu", "stranger@umbc.edu", "m")
+    bot.handle_message("ROOM", "trade 2026-07-08 ES1 x@umbc.edu", "stranger@umbc.edu")
+    bot.handle_message("ROOM", "trade 2026-07-08 ES2 x@umbc.edu", "stranger@umbc.edu")
     texts = [t for room, t in bot.client.sent]
     assert any("not scheduled" in t for t in texts) and any("claim 2026-07-08 ES2" in t for t in texts)
     assert bot._schedule_for(WED)[0][1] == "op1@umbc.edu"
 
     # Owner (not a shifter) can trade their own shift; old holder leaves the space
-    bot.handle_message("ROOM", "trade 2026-07-08 ES1 x@umbc.edu", "op1@umbc.edu", "m")
+    bot.handle_message("ROOM", "trade 2026-07-08 ES1 x@umbc.edu", "op1@umbc.edu")
     assert bot._schedule_for(WED)[0][1] == "x@umbc.edu"
     assert ("remove", "SPACE1", "op1@umbc.edu") in bot.client.members
     assert ("add", "SPACE1", "x@umbc.edu") in bot.client.members
 
     # Trade target must be an operator, even for a shifter
     bot.client.sent.clear()
-    bot.handle_message("ROOM", "trade 2026-07-08 GS1 nobody@umbc.edu", "mod@umbc.edu", "m")
+    bot.handle_message("ROOM", "trade 2026-07-08 GS1 nobody@umbc.edu", "mod@umbc.edu")
     assert bot._schedule_for(WED)[4][1] == "1"
     assert any("not an operator or shifter" in t for room, t in bot.client.sent)
 
     # Shifter can assign an open shift directly
-    bot.handle_message("ROOM", "trade 2026-07-08 GS1 y@umbc.edu", "mod@umbc.edu", "m")
+    bot.handle_message("ROOM", "trade 2026-07-08 GS1 y@umbc.edu", "mod@umbc.edu")
     assert bot._schedule_for(WED)[4][1] == "y@umbc.edu"
 
 
@@ -415,7 +415,7 @@ def test_shift_log():
 
     # A claim for tonight updates that shift's row
     bot = _trade_bot()
-    bot.handle_message("ROOM", "claim 2026-07-08 ES2", "new@umbc.edu", "m")
+    bot.handle_message("ROOM", "claim 2026-07-08 ES2", "new@umbc.edu")
     es2 = next(r for r in _log_rows(bot) if r["shift"] == "ES2")
     assert es2["operator"] == "new@umbc.edu" and es2["outcome"] == "staffed" and es2["missed"] == "0"
 
@@ -428,7 +428,7 @@ def test_command_logging_and_details():
     bot.authorized_shifters = []
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        bot.handle_message("ROOM1", "skyBot details", "me@umbc.edu", "m")
+        bot.handle_message("ROOM1", "skyBot details", "me@umbc.edu")
     lines = [l for l in out.getvalue().splitlines() if l.startswith("skybot")]
     assert lines == [
         "skybot details called from space ROOM1 by user me@umbc.edu",
@@ -441,7 +441,7 @@ def test_command_logging_and_details():
     bot = make_bot(WED, clear=True)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        bot.handle_message("ROOM1", "what is this", "me@umbc.edu", "m")
+        bot.handle_message("ROOM1", "what is this", "me@umbc.edu")
     assert "not recognized" in out.getvalue() and bot.client.sent == []
 
     # Handler error: logged as FAILED, still raised to the caller
@@ -450,7 +450,7 @@ def test_command_logging_and_details():
     out = io.StringIO()
     try:
         with contextlib.redirect_stdout(out):
-            bot.handle_message("ROOM1", "ping", "me@umbc.edu", "m")
+            bot.handle_message("ROOM1", "ping", "me@umbc.edu")
         raise AssertionError("expected RuntimeError")
     except RuntimeError:
         pass
@@ -460,8 +460,8 @@ def test_command_logging_and_details():
 
 def test_help_messages():
     bot = make_bot(WED, clear=True)
-    bot.handle_message("R", "help", "a@umbc.edu", "m")
-    bot.handle_message("R", "skyBot help shifters", "a@umbc.edu", "m")
+    bot.handle_message("R", "help", "a@umbc.edu")
+    bot.handle_message("R", "skyBot help shifters", "a@umbc.edu")
     general, shifters = (t for room, t in bot.client.sent)
 
     assert "drive.google.com/file/d/1G1tbS53TBHvr76NuH4n1vADuXVu-dCDg" in general, "handbook link"
@@ -542,13 +542,13 @@ def test_auto_midnight_shifts_and_hours():
     # Manual overrides win; auto restores the default
     bot._write_config = lambda: None
     bot.authorized_shifters = ["me@umbc.edu"]
-    bot.handle_message("R", "disable ms", "me@umbc.edu", "m")
+    bot.handle_message("R", "disable ms", "me@umbc.edu")
     assert bot.ms_mode == "off" and not bot._ms_active(winter)
-    bot.handle_message("R", "enable ms", "me@umbc.edu", "m")
+    bot.handle_message("R", "enable ms", "me@umbc.edu")
     assert bot.ms_mode == "on" and bot._ms_active(summer)
     msg, _ = bot._build_operator_message(sched, summer)
     assert "MS1: Operator needed" in msg, "forced-on MS shifts with no hours for that night show the bare name"
-    bot.handle_message("R", "auto ms", "me@umbc.edu", "m")
+    bot.handle_message("R", "auto ms", "me@umbc.edu")
     assert bot.ms_mode == "auto" and bot._ms_active(winter) and not bot._ms_active(summer)
 
 
@@ -558,7 +558,7 @@ def test_roster_command():
     bot.operators_path = os.path.join(tempfile.mkdtemp(), "operators.csv")
     with open(bot.operators_path, "w") as f:
         f.write("solson1,solson1@umbc.edu\nbroslin1,broslin1@umbc.edu\n\n")
-    bot.handle_message("R", "roster", "anyone@umbc.edu", "m")
+    bot.handle_message("R", "roster", "anyone@umbc.edu")
     text = bot.client.sent[-1][1]
     assert "**Authorized shifters** (2)\namy, zed" in text, text
     assert "**Operators on the roster** (2)\nbroslin1, solson1" in text, text
@@ -566,7 +566,7 @@ def test_roster_command():
 
     bot.authorized_shifters = []
     bot.operators_path = "/nonexistent/operators.csv"
-    bot.handle_message("R", "roster", "anyone@umbc.edu", "m")
+    bot.handle_message("R", "roster", "anyone@umbc.edu")
     assert "(0)\nnone" in bot.client.sent[-1][1]
 
 
@@ -583,15 +583,15 @@ def test_drop_logs_and_emails():
     bot.client.mention_person = lambda e: f"@{e}"
 
     # A stranger can't drop someone else's shift; an open shift can't be dropped
-    bot.handle_message("ROOM", "drop 2026-07-08 ES1", "stranger@umbc.edu", "m")
-    bot.handle_message("ROOM", "drop 2026-07-08 ES2", "op1@umbc.edu", "m")
+    bot.handle_message("ROOM", "drop 2026-07-08 ES1", "stranger@umbc.edu")
+    bot.handle_message("ROOM", "drop 2026-07-08 ES2", "op1@umbc.edu")
     texts = [t for room, t in bot.client.sent]
     assert any("not scheduled" in t for t in texts) and any("already open" in t for t in texts)
     assert bot._schedule_for(WED)[0][1] == "op1@umbc.edu" and not bot.client.dms
 
     # The owner drops: shift opens, coverage is requested in the session space and Shift Trading
     bot.client.sent.clear()
-    bot.handle_message("ROOM", "drop 2026-07-08 es1", "op1@umbc.edu", "m")
+    bot.handle_message("ROOM", "drop 2026-07-08 es1", "op1@umbc.edu")
     assert bot._schedule_for(WED)[0][1] == "1"
     assert ("remove", "SPACE1", "op1@umbc.edu") in bot.client.members
     in_space = [t for room, t in bot.client.sent if room == "SPACE1"]
@@ -614,9 +614,9 @@ def test_drop_logs_and_emails():
     # Claim and trade are logged and DM'd too; a shifter can drop anyone's shift, and the
     # shifter who made the change is not DM'd about it
     bot.client.dms.clear()
-    bot.handle_message("ROOM", "claim 2026-07-08 ES1", "new@umbc.edu", "m")
-    bot.handle_message("ROOM", "trade 2026-07-08 ES1 x@umbc.edu", "new@umbc.edu", "m")
-    bot.handle_message("ROOM", "drop 2026-07-08 ES1", "mod@umbc.edu", "m")
+    bot.handle_message("ROOM", "claim 2026-07-08 ES1", "new@umbc.edu")
+    bot.handle_message("ROOM", "trade 2026-07-08 ES1 x@umbc.edu", "new@umbc.edu")
+    bot.handle_message("ROOM", "drop 2026-07-08 ES1", "mod@umbc.edu")
     assert [r["action"] for r in _changes(bot)] == ["drop", "claim", "trade", "drop"]
     assert [e for e, _ in bot.client.dms] == [
         "mod@umbc.edu", "other-mod@umbc.edu",   # claim by new@
@@ -655,23 +655,23 @@ def test_no_holding_both_shifts_of_a_pair():
     holder = lambda i: bot._schedule_for(WED)[i][1]
 
     # The holder of ES1 can't also take ES2
-    bot.handle_message("ROOM", "claim 2026-07-08 ES2", "op1@umbc.edu", "m")
+    bot.handle_message("ROOM", "claim 2026-07-08 ES2", "op1@umbc.edu")
     assert holder(1) == "1" and "already have ES1" in bot.client.sent[-1][1]
 
     # One person can take GS1 but not GS2; someone else can take GS2
-    bot.handle_message("ROOM", "claim 2026-07-08 GS1", "new@umbc.edu", "m")
+    bot.handle_message("ROOM", "claim 2026-07-08 GS1", "new@umbc.edu")
     assert holder(4) == "new@umbc.edu"
-    bot.handle_message("ROOM", "claim 2026-07-08 GS2", "new@umbc.edu", "m")
+    bot.handle_message("ROOM", "claim 2026-07-08 GS2", "new@umbc.edu")
     assert holder(5) == "1" and "already have GS1" in bot.client.sent[-1][1]
-    bot.handle_message("ROOM", "claim 2026-07-08 GS2", "other@umbc.edu", "m")
+    bot.handle_message("ROOM", "claim 2026-07-08 GS2", "other@umbc.edu")
     assert holder(5) == "other@umbc.edu"
 
     # Shifts from different pairs are fine (ES2 after GS1)
-    bot.handle_message("ROOM", "claim 2026-07-08 ES2", "new@umbc.edu", "m")
+    bot.handle_message("ROOM", "claim 2026-07-08 ES2", "new@umbc.edu")
     assert holder(1) == "new@umbc.edu"
 
     # A trade can't hand someone the partner of a shift they hold, even from a shifter
-    bot.handle_message("ROOM", "trade 2026-07-08 GS2 new@umbc.edu", "mod@umbc.edu", "m")
+    bot.handle_message("ROOM", "trade 2026-07-08 GS2 new@umbc.edu", "mod@umbc.edu")
     assert holder(5) == "other@umbc.edu" and "already has GS1" in bot.client.sent[-1][1]
 
     # Refusals aren't logged as changes
@@ -726,10 +726,48 @@ def test_config_created_on_first_run():
         webex_main.WEBEX_DIR = real_dir
 
 
+def test_webhook_routes_messages_to_the_bot():
+    import webhook_server
+
+    handled = []
+    message = types.SimpleNamespace(text="skyBot ping", parentId="PARENT")
+    client = types.SimpleNamespace(
+        is_from_bot=lambda person_id: person_id == "BOT",
+        get_message=lambda message_id: message if message_id == "MSG1" else None,
+    )
+    bot = types.SimpleNamespace(client=client, handle_message=lambda **kw: handled.append(kw))
+    event = lambda **data: {"resource": "messages", "event": "created", "data": data}
+
+    class SyncThread:  # run the background command inline so the test can check it
+        def __init__(self, target, kwargs, daemon):
+            self.target, self.kwargs = target, kwargs
+
+        def start(self):
+            self.target(**self.kwargs)
+
+    real_thread, real_bot = webhook_server.threading.Thread, webhook_server._bot
+    webhook_server.threading.Thread = SyncThread
+    webhook_server.set_bot(bot)
+    try:
+        http = webhook_server.app.test_client()
+        r = http.post("/webhook", json=event(id="MSG1", roomId="ROOM", personId="USER", personEmail="a@umbc.edu"))
+        assert r.status_code == 200 and r.get_json()["status"] == "ok"
+        assert handled == [dict(room_id="ROOM", message_text="skyBot ping", person_email="a@umbc.edu", parent_id="PARENT")]
+
+        # The bot's own messages and non-message events are ignored
+        http.post("/webhook", json=event(id="MSG1", roomId="ROOM", personId="BOT", personEmail="bot@umbc.edu"))
+        http.post("/webhook", json={"resource": "rooms", "event": "created", "data": {}})
+        assert len(handled) == 1
+        assert http.get("/health").get_json()["bot_connected"] is True
+    finally:
+        webhook_server.threading.Thread = real_thread
+        webhook_server._bot = real_bot
+
+
 def test_schedule_change_updates_memory():
     # changeSchedule() must update self.schedule in-memory, not just the CSV on
     # disk, or a running bot keeps using the old assignment until restarted.
-    from ScheduleReader import ScheduleReader  # the parent-repo copy webex_main.py actually loads
+    from ScheduleReader import ScheduleReader
 
     sched_dir = os.path.join(TMPDIR, "sched_test")
     os.makedirs(sched_dir, exist_ok=True)
@@ -791,6 +829,7 @@ if __name__ == "__main__":
     test_no_holding_both_shifts_of_a_pair()
     test_weekly_schedule_pair_check()
     test_config_created_on_first_run()
+    test_webhook_routes_messages_to_the_bot()
     test_weekly_schedule_change_is_logged()
     test_shift_hours_table()
     test_auto_midnight_shifts_and_hours()

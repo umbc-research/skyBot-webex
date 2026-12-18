@@ -265,13 +265,3 @@ class WeatherCompiler:
                     break
 
         return "```\n" + "\n".join(result) + "\n```"
-
-#testing
-if __name__ == "__main__":
-    wc = WeatherCompiler()
-    print(wc.ccForecast(1))
-    print(wc.ccAverage(1))
-    print()
-    print(wc.ccForecast())
-    print(wc.sunriseTime(datetime.date.today() + datetime.timedelta(days = 1)))
-    print(wc.sunsetTime(datetime.date.today()))  #Time to start tracking cc values
