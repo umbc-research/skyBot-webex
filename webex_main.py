@@ -7,6 +7,7 @@ Observatory session management bot for WebEx.
 import os
 import sys
 import csv
+import re
 import socket
 import datetime
 import logging
@@ -175,13 +176,28 @@ class SkyBotWebEx:
         print(f"{label} called from space {room_id} by user {person_email}")
         try:
             handled = self._dispatch(cmd, raw, room_id, person_email, parent_id)
-        except Exception:
+        except Exception as error:
             print(f"{label} FAILED in space {room_id} for user {person_email}")
+            self._report_failure(room_id, parent_id, cmd, error)
             raise
         if handled:
             print(f"{label} delivered to space {room_id} by user {person_email}")
         else:
             print(f"{label} not recognized in space {room_id} from user {person_email}; no reply sent")
+
+    def _report_failure(self, room_id: str, parent_id: str, cmd: str, error: Exception):
+        """Tell the sender a command failed and why (the traceback goes to the service log).
+        Best effort: if this reply can't be sent either, only the log has it."""
+        reason = re.sub(r"\s*\[Tracking ID:[^\]]*\]", "", str(error)).strip().splitlines()[0:1]
+        reason = (reason[0] if reason else type(error).__name__)[:300]
+        try:
+            self.client.send_message(
+                room_id,
+                f"Sorry, `{cmd}` ran into an error: {reason}\nA shifter can find the details in the service log.",
+                parent_id=parent_id
+            )
+        except Exception:
+            pass
 
     def _dispatch(self, cmd: str, raw: str, room_id: str, person_email: str, parent_id: str = None) -> bool:
         """Run the matching command handler. `cmd` is lowercased for matching; `raw` keeps the

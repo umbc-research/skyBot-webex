@@ -856,6 +856,43 @@ def test_link_session_keeps_space_id_case():
     assert bot.state.get_session_for_day(1)["parent_id"] == space
 
 
+def test_failed_command_tells_the_sender():
+    import contextlib
+    import io
+
+    bot = make_bot(WED, clear=True)
+    bot.authorized_shifters = ["mod@umbc.edu"]
+    bot.events = EventsManager(bot.client, "EVENTS")
+    real_send = bot.client.send_message
+
+    def send(room_id, text, *args, **kwargs):
+        if room_id == "EVENTS":  # the Events space refuses the card, like WebEx does for a team space
+            raise RuntimeError('[400] Bad Request - must join the team conversation [Tracking ID: ROUTERGW_1234]')
+        return real_send(room_id, text, *args, **kwargs)
+
+    bot.client.send_message = send
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            bot.handle_message("R", "event add 2026-12-24 18:00 Santa", "mod@umbc.edu", parent_id="P")
+        raise AssertionError("the error should still reach the log handler")
+    except RuntimeError:
+        pass
+    room, text = bot.client.sent[-1]
+    assert room == "R" and text.startswith("Sorry, `event add 2026-12-24 18:00 santa` ran into an error:")
+    assert "must join the team conversation" in text and "Tracking ID" not in text
+    assert "service log" in text
+    assert "FAILED" in out.getvalue() and "delivered" not in out.getvalue()
+
+    # If even the error reply can't be sent, the original error still propagates
+    bot.client.send_message = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down"))
+    try:
+        bot.handle_message("R", "event add 2026-12-24 18:00 Santa", "mod@umbc.edu")
+        raise AssertionError("expected an error")
+    except RuntimeError as e:
+        assert "down" in str(e)
+
+
 def test_schedule_change_updates_memory():
     # changeSchedule() must update self.schedule in-memory, not just the CSV on
     # disk, or a running bot keeps using the old assignment until restarted.
@@ -924,6 +961,7 @@ if __name__ == "__main__":
     test_webhook_routes_messages_to_the_bot()
     test_events_commands_and_timesheets_reminder()
     test_google_calendar_link_encoding()
+    test_failed_command_tells_the_sender()
     test_link_session_keeps_space_id_case()
     test_weekly_schedule_change_is_logged()
     test_shift_hours_table()

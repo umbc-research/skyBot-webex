@@ -494,7 +494,7 @@ Check in order:
 2. Is the `WEBHOOK_URL` reachable from the internet? Test by hitting `{WEBHOOK_URL}/health`.
 3. Is the webhook registered? The bot prints the webhook ID on startup. If missing, check for a `WEBHOOK_URL not set` warning.
 4. Is the bot a member of the space where messages are being sent?
-5. Every command is logged: `skybot <cmd> called from space <ID> by user <email>`, then `... delivered ...` when the handler finishes, or `... FAILED ...` (with a traceback) / `... not recognized ...`. Follow it with `sudo journalctl -u skybot -f`. A `called` line with no matching `delivered` line means the command didn't complete.
+5. If a command fails, the bot replies in chat with a short reason and the traceback goes to the service log. Every command is logged: `skybot <cmd> called from space <ID> by user <email>`, then `... delivered ...` when the handler finishes, or `... FAILED ...` (with a traceback) / `... not recognized ...`. Follow it with `sudo journalctl -u skybot -f`. A `called` line with no matching `delivered` line means the command didn't complete.
 
 ### Session space was created manually (outside the bot)
 
