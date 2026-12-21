@@ -250,11 +250,16 @@ Require the sender's email to be in `ADMINS`. If not authorized, bot replies wit
 | `drop YYYY-MM-DD SHIFT` | Give up a shift so coverage is requested (shift owner, or any admin); see "Shift changes" |
 | `cancel` | Cancels today's session (must be sent from inside the session space) |
 | `uncancel` | Uncancels a cancelled session (must be sent from inside the session space) |
+| `leave space` | Removes SkyBot from the group space where an admin sends the command |
 | `auto ms` | Midnight shifts follow the handbook calendar (the default); persists to config.csv |
 | `enable ms` / `disable ms` | Force midnight shifts on or off for every night until `auto ms`; persists to config.csv |
 | `schedule [next\|YYYY-MM-DD] DAY SHIFT USERNAME` | Updates the weekly schedule of this cycle (or the next cycle, or the cycle containing that date); e.g. `schedule next mon ES1 broslin1` |
 | `link session YYYY-MM-DD SPACE_ID` | Re-links the bot to an existing session space (recovery if sessions.csv is out of sync) |
 | `event add\|cancel YYYY-MM-DD HH:MM[-HH:MM] <title>` | Adds or cancels an observatory event (open house, tour, etc.) on the Events space |
+
+Send `@skyBot leave space` inside the old group space. The space and its messages stay in
+WebEx. The command skips blocked teams. Use it on spaces SkyBot no longer needs to update.
+If SkyBot is still tracking a session linked to that space, it will keep the saved space ID.
 
 ### `event add` / `event cancel` command detail
 

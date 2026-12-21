@@ -482,6 +482,58 @@ def test_command_logging_and_details():
     assert "delivered" not in out.getvalue()
 
 
+def test_leave_space_command():
+    from webex_client import WebExClient
+
+    bot = make_bot(WED, clear=True)
+    bot.admins = ["admin@umbc.edu"]
+    client = WebExClient.__new__(WebExClient)
+    client.bot_id = "BOT"
+    client.blocked_team_ids = {"BLOCKED"}
+    client.is_authorized = bot.client.is_authorized
+    client.send_message = bot.client.send_message
+    bot.client = client
+
+    room = types.SimpleNamespace(type="group", teamId="TEAM")
+    lookups = []
+    deleted = []
+
+    def get_room(room_id):
+        lookups.append(room_id)
+        return room
+
+    def list_memberships(roomId, personId):
+        assert (roomId, personId) == ("CURRENT", "BOT")
+        return [
+            types.SimpleNamespace(id="HUMAN-MEMBERSHIP", personId="HUMAN", roomId="CURRENT"),
+            types.SimpleNamespace(id="OTHER-MEMBERSHIP", personId="BOT", roomId="OTHER"),
+            types.SimpleNamespace(id="BOT-MEMBERSHIP", personId="BOT", roomId="CURRENT"),
+        ]
+
+    client.api = types.SimpleNamespace(
+        rooms=types.SimpleNamespace(get=get_room),
+        memberships=types.SimpleNamespace(list=list_memberships, delete=deleted.append),
+    )
+
+    bot.handle_message("CURRENT", "leave space", "student@umbc.edu")
+    assert not lookups and not deleted
+
+    bot.handle_message("CURRENT", "skyBot leave space", "admin@umbc.edu")
+    assert lookups == ["CURRENT"]
+    assert deleted == ["BOT-MEMBERSHIP"]
+
+    for room_type, team_id in (("direct", None), ("group", "BLOCKED")):
+        room.type = room_type
+        room.teamId = team_id
+        try:
+            client.leave_space("CURRENT")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Leaving a direct space or a blocked team space must fail")
+    assert deleted == ["BOT-MEMBERSHIP"]
+
+
 def test_help_messages():
     bot = make_bot(WED, clear=True)
     bot.handle_message("R", "help", "a@umbc.edu")
@@ -492,9 +544,9 @@ def test_help_messages():
     assert "https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md" in general, "wiki link"
     for cmd in ("`details`", "`graph`", "`sessions`", "`roster`", "`claim ", "`trade ", "`ping`", "`help admins`"):
         assert cmd in general, cmd
-    assert "check sessions" not in general and "link session" not in general, "admin commands stay out of the general help"
+    assert all(cmd not in general for cmd in ("check sessions", "link session", "leave space"))
     assert "https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md" in admins, "wiki link"
-    for cmd in ("`check sessions`", "`cancel`", "`schedule ", "`auto ms`", "`enable ms`", "`event add", "`link session"):
+    for cmd in ("`check sessions`", "`cancel`", "`schedule ", "`auto ms`", "`enable ms`", "`event add", "`link session", "`leave space`"):
         assert cmd in admins, cmd
     assert all(len(t.encode()) < 7000 for t in (general, admins)), "must fit in one WebEx message"
 
@@ -1137,6 +1189,7 @@ if __name__ == "__main__":
     test_shift_log()
     test_command_logging_and_details()
     test_help_messages()
+    test_leave_space_command()
     test_roster_command()
     test_cycle_calendar()
     test_schedules_are_per_cycle()

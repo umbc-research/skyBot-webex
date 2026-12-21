@@ -235,6 +235,9 @@ class SkyBotWebEx:
         elif cmd == 'check sessions':
             if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_check_sessions(room_id, parent_id)
+        elif cmd == 'leave space':
+            if self._check_admin(person_email, room_id, parent_id):
+                self.client.leave_space(room_id)
         elif cmd.startswith('create session'):
             if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_create_session(room_id, cmd, parent_id)
@@ -298,7 +301,8 @@ class SkyBotWebEx:
                 "**Sessions**\n"
                 "- `check sessions` - Run the weather check now for tonight and the next two nights\n"
                 "- `create session YYYY-MM-DD` - Make a session space by hand (today through two days out)\n"
-                "- `cancel` / `uncancel` - Cancel or restore a session. Send it inside that night's session space\n\n"
+                "- `cancel` / `uncancel` - Cancel or restore a session. Send it inside that night's session space\n"
+                "- `leave space` - Remove SkyBot from the group space where you send this command\n\n"
                 "**Schedule**\n"
                 "- `schedule [next] mon ES1 username` - Change this cycle's weekly schedule, or the next cycle's with `next` (you can also name any date inside a cycle)\n"
                 "- `trade YYYY-MM-DD SHIFT email` - Move any shift to someone else, even if it isn't yours\n"

@@ -135,6 +135,22 @@ class WebExClient:
 
     # === Membership Operations ===
 
+    def leave_space(self, room_id: str):
+        """Remove the bot’s own membership from the specified group space."""
+        if not self.bot_id:
+            raise RuntimeError("SkyBot could not identify its WebEx account.")
+        room = self.api.rooms.get(room_id)
+        if room.type != "group":
+            raise ValueError("Send this command in the group space you want SkyBot to leave.")
+        if getattr(room, "teamId", None) in self.blocked_team_ids:
+            raise ValueError("SkyBot cannot leave a space in a blocked team.")
+
+        for membership in self.api.memberships.list(roomId=room_id, personId=self.bot_id):
+            if membership.personId == self.bot_id and membership.roomId == room_id:
+                self.api.memberships.delete(membership.id)
+                log.info("SkyBot left space %s", room_id)
+                return
+
     def add_person_to_space(self, room_id: str, email: str) -> bool:
         """
         Add a person to a space.

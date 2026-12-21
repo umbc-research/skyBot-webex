@@ -214,5 +214,8 @@ DISCORD → WEBEX FEATURE GAP AUDIT
       Implemented as `link session YYYY-MM-DD SPACE_ID` (admin-only), sets parent_id
       for the matching day in sessions.csv without touching is_clear/is_cancelled.
 
+  [x] Leave an old space from WebEx
+      Admins can send `leave space` inside the group space to remove SkyBot's membership.
+
   [x] GO/NO-GO log file
       obs_sess_check() now appends "YYYYMMDD GO/NO-GO" to report.txt, same format as Discord.

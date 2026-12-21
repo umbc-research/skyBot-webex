@@ -26,6 +26,9 @@ webex_client.py
   registering webhooks, and checking permissions.
   Automatically fetches the bot's own ID and email from the token on startup.
 
+  For the admin command `leave space`, removes SkyBot's own membership from the
+  group space where the command was sent.
+
 
 SESSION MANAGEMENT
 ------------------
