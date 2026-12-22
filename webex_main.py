@@ -14,6 +14,7 @@ import shutil
 import socket
 import datetime
 import logging
+from decimal import Decimal, DecimalException
 from functools import wraps
 from pathlib import Path
 from threading import Lock
@@ -333,6 +334,9 @@ class SkyBotWebEx:
         if self.ai_gateway is None:
             self.client.send_message(room_id, "Obs AI is awaiting gateway configuration.", parent_id=parent_id)
             return
+        if prompt.strip().casefold() == "usage":
+            self._cmd_ask_usage(room_id, parent_id)
+            return
 
         guardrails_path = Path(WEBEX_DIR).resolve() / "genai" / "guardrails.md"
         try:
@@ -347,13 +351,15 @@ class SkyBotWebEx:
 
         try:
             wiki_excerpts = find_excerpts(Path(PAGES_ROOT), prompt)
-            answer, counts = self.ai_gateway.ask(prompt, guardrails, self._obs_ai_reference(room_id), wiki_excerpts)
+            answer, counts, cost_cents = self.ai_gateway.ask(
+                prompt, guardrails, self._obs_ai_reference(room_id), wiki_excerpts
+            )
         except GatewayError as error:
             answer = str(error)
             self._log_ai_exchange(person_email, prompt, answer, status="error")
             self.client.send_message(room_id, answer, parent_id=parent_id)
             return
-        self._log_ai_exchange(person_email, prompt, answer, status="ok", counts=counts)
+        self._log_ai_exchange(person_email, prompt, answer, status="ok", counts=counts, cost_cents=cost_cents)
         answer = re.sub(r"<@([^>\n]+)>", r"@\1", answer)
         encoded = answer.encode("utf-8")
         shortened = ""
@@ -370,9 +376,59 @@ class SkyBotWebEx:
             markdown=f"{markdown}{shortened}\n\n_{usage}_", parent_id=parent_id,
         )
 
+    def _cmd_ask_usage(self, room_id, parent_id):
+        cost = self._format_ai_cost(self._last_ai_cost())
+        cycle_spend, cycle_budget = self.ai_gateway.cycle_budget_cents()
+        cycle = self._format_ai_cost(cycle_spend)
+        if cycle_spend is not None and cycle_budget is not None:
+            cycle += f" of {self._format_ai_cost(cycle_budget)}"
+            if cycle_budget > 0:
+                cycle += f" ({cycle_spend / cycle_budget:.2%} used)"
+        self.client.send_message(
+            room_id, f"Last Obs AI run — {cost}\nGateway key cycle spend — {cycle}", parent_id=parent_id,
+        )
+
+    def _last_ai_cost(self):
+        """Return the cost from the latest successful exchange in the transcript."""
+        amount = None
+        try:
+            with AI_TRANSCRIPT_LOCK:
+                flags = os.O_RDONLY | os.O_NOFOLLOW
+                with os.fdopen(os.open(self.ai_transcript_path, flags), encoding="utf-8") as transcript:
+                    for line in transcript:
+                        try:
+                            record = json.loads(line)
+                        except ValueError:
+                            continue
+                        if isinstance(record, dict) and record.get("status") == "ok":
+                            amount = record.get("cost_cents")
+        except FileNotFoundError:
+            return None
+        except (OSError, UnicodeError):
+            logging.getLogger(__name__).exception("Could not read the Obs AI transcript")
+            return None
+        try:
+            cents = Decimal(str(amount))
+            if cents.is_finite() and cents >= 0:
+                return cents
+        except DecimalException:
+            pass
+        return None
+
+    @staticmethod
+    def _format_ai_cost(cents):
+        if cents is None:
+            return "unavailable"
+        if 0 < cents < Decimal("0.0001"):
+            return "<$0.000001 (<0.0001¢)"
+        dollars, _, fraction = f"{cents / 100:,.6f}".partition(".")
+        fraction = fraction.rstrip("0").ljust(2, "0")
+        rounded_cents = f"{cents:,.4f}".rstrip("0").rstrip(".")
+        return f"${dollars}.{fraction} ({rounded_cents}¢)"
+
     @staticmethod
     def _ai_markdown(answer):
-        """Close an unfinished code fence to keep the token footer outside it."""
+        """Close an unfinished code fence to keep the usage footer outside it."""
         fence = None
         for match in re.finditer(r"(?m)^ {0,3}(`{3,}|~{3,})([^\n]*)$", answer):
             marker, rest = match.groups()
@@ -384,7 +440,7 @@ class SkyBotWebEx:
             answer += f"\n{fence}"
         return answer
 
-    def _log_ai_exchange(self, person_email, prompt, answer, *, status, counts=None):
+    def _log_ai_exchange(self, person_email, prompt, answer, *, status, counts=None, cost_cents=None):
         """Append a sanitized exchange without interrupting chat if logging fails."""
         record = {
             "time": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -393,6 +449,7 @@ class SkyBotWebEx:
             "prompt": self.ai_gateway.redact(prompt),
             "response": self.ai_gateway.redact(answer),
             "usage": dict(zip(("input_tokens", "output_tokens", "total_tokens"), counts)) if counts else None,
+            "cost_cents": str(cost_cents) if cost_cents is not None else None,
         }
         try:
             line = json.dumps(record, ensure_ascii=False) + "\n"
@@ -480,7 +537,10 @@ class SkyBotWebEx:
             tomorrow = datetime.date.today() + datetime.timedelta(days=1)
             ai_help = ""
             if self.ai_space_id and normalize_room_id(room_id) == self.ai_space_id:
-                ai_help = "**Obs AI**\n- `ask QUESTION` - Send a question to the UMBC AI gateway\n\n"
+                ai_help = (
+                    "**Obs AI**\n- `ask QUESTION` - Send a question to the UMBC AI gateway\n"
+                    "- `ask usage` - Show the last run cost and current gateway budget usage\n\n"
+                )
             help_md = (
                 "**skyBot** - the UMBC Observatory helper\n"
                 "skyBot watches the weather for the next three nights, makes a space for every night we can "

@@ -247,9 +247,17 @@ that space can use the command. Each question includes the current session statu
 shift assignments for tonight and the next two nights (usernames only), and SkyBot's
 command help.
 
-Answers render in WebEx Markdown and end with the input, output, and total tokens when the gateway provides
+Answers render in WebEx Markdown. The footer shows input, output, and total tokens when the gateway provides
 usage data. Input includes the question, instructions, and reference text sent to the
 model. If the gateway leaves out the total, SkyBot adds the input and output counts.
+
+Send `@skyBot ask usage` in **Obs AI** to see the last successful run's cost and the configured
+API key's current UMBC AI Gateway cycle spend in US dollars and cents. The command makes no model
+call. SkyBot reads the last run cost from its transcript and the cycle spend and budget from
+`GET /key/info`. The running spend covers all calls made with that key and can lag the latest
+call while the gateway records it. When the gateway supplies a positive cycle budget, the command
+shows how much of it has been used as an amount and a percentage. Figures show as unavailable
+when the necessary usage data or configured budget cycle is missing.
 
 SkyBot searches regular `.txt` DokuWiki pages in `/var/www/html/data/pages/` and
 includes relevant excerpts with their page IDs. Include a page ID in double brackets,
@@ -266,7 +274,7 @@ command log. The gateway key goes in the request's HTTPS authorization header.
 
 SkyBot records each gateway exchange in `data/obs_ai.jsonl`, with a UTC timestamp,
 username, redacted question, full redacted answer or gateway error, and token usage
-when available. The file is git-ignored and created with mode `0600`. Log write errors
+and run cost when available. The file is git-ignored and created with mode `0600`. Log write errors
 go to the service log, and SkyBot still sends the reply.
 
 **`skybot` prefix:** In group spaces, users @mention the bot, which WebEx strips. The bot also explicitly accepts a `skybot` prefix and strips it. Bare `skybot` with no command → `help`.

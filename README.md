@@ -36,8 +36,11 @@ can have at most one Operator in Training.
 Obs AI can explain current session statuses, upcoming assignments, and SkyBot commands.
 It searches readable DokuWiki pages under `/var/www/html/data/pages/`. Include a page ID
 such as `[[observing:setup]]` in your question to focus on a particular page.
-Answers render as WebEx Markdown and include token counts when available. SkyBot keeps a
-redacted transcript of gateway prompts, responses, and errors in `data/obs_ai.jsonl`.
+Answers render as WebEx Markdown with token counts when available. Send `@skyBot ask usage`
+in **Obs AI** to see the last run's cost and the configured API key's current UMBC AI Gateway
+cycle spend in US dollars and cents. When the gateway reports a budget, the command also shows
+the budget and percentage used.
+SkyBot keeps a redacted transcript of gateway prompts, responses, and errors in `data/obs_ai.jsonl`.
 
 ## Setup
 

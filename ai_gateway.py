@@ -2,6 +2,7 @@
 
 import json
 import re
+from decimal import Decimal, DecimalException
 from urllib.parse import urlsplit
 
 import requests
@@ -29,6 +30,17 @@ class GatewayError(Exception):
     """A gateway failure with a message safe to share in WebEx."""
 
 
+def _usd_to_cents(value):
+    """Convert a reported USD amount to cents, or return None if unavailable."""
+    try:
+        dollars = Decimal(str(value))
+        if dollars.is_finite() and dollars >= 0:
+            return dollars * 100
+    except DecimalException:
+        pass
+    return None
+
+
 class AIGateway:
     def __init__(self, url, api_key, model=None, *, webex_token=None):
         parsed = urlsplit(url)
@@ -36,7 +48,8 @@ class AIGateway:
                 or parsed.query or parsed.fragment):
             raise ValueError("GATEWAY must be an HTTPS base URL.")
         base = url.rstrip("/")
-        self.base = base if base.endswith("/v1") else f"{base}/v1"
+        self.base = base[:-3] if base.endswith("/v1") else base
+        self.openai_base = f"{self.base}/v1"
         self._api_key = api_key
         self._model = model
         self._credentials = sorted({value for value in (api_key, webex_token) if value}, key=len, reverse=True)
@@ -47,26 +60,26 @@ class AIGateway:
             text = text.replace(credential, "[redacted]")
         return _CREDENTIAL_TEXT.sub(r"\1[redacted]", text)
 
-    def _request(self, method, path, payload=None):
+    def _request(self, method, url, payload=None, *, timeout=(5, 45)):
         try:
             response = requests.request(
-                method, self.base + path, json=payload,
+                method, url, json=payload,
                 headers={"Authorization": f"Bearer {self._api_key}"},
-                timeout=(5, 45), allow_redirects=False,
+                timeout=timeout, allow_redirects=False,
             )
         except requests.RequestException:
             raise GatewayError("The AI gateway is unavailable. Try again later.") from None
         if not 200 <= response.status_code < 300:
             raise GatewayError(f"The AI gateway rejected the request (HTTP {response.status_code}).")
         try:
-            return response.json()
+            return response.json(), response.headers
         except ValueError:
             raise GatewayError("The AI gateway returned an invalid response.") from None
 
     def _model_id(self):
         if self._model:
             return self._model
-        result = self._request("GET", "/models")
+        result, _ = self._request("GET", f"{self.openai_base}/models")
         try:
             models = {entry["id"] for entry in result["data"] if isinstance(entry["id"], str)
                       and entry["id"] and "*" not in entry["id"]}
@@ -76,6 +89,17 @@ class AIGateway:
             raise GatewayError("Ask the SkyBot maintainer to set AI_MODEL to a model this key can use.")
         self._model = models.pop()
         return self._model
+
+    def cycle_budget_cents(self):
+        """Read current cycle spend and budget for the configured key."""
+        try:
+            result, _ = self._request("GET", f"{self.base}/key/info", timeout=(2, 3))
+        except GatewayError:
+            return None, None
+        info = result.get("info") if isinstance(result, dict) else None
+        if not isinstance(info, dict) or not info.get("budget_duration"):
+            return None, None  # A key without a reset period reports lifetime spend.
+        return _usd_to_cents(info.get("spend")), _usd_to_cents(info.get("max_budget"))
 
     def ask(self, prompt, guardrails, context, wiki_excerpts=None):
         model = self._model_id()
@@ -87,7 +111,7 @@ class AIGateway:
             excerpts = [{"page": self.redact(item["page"]), "text": self.redact(item["text"])}
                         for item in wiki_excerpts]
             prompt = f"{prompt}\n\nDokuWiki excerpts\n{json.dumps(excerpts, ensure_ascii=False)}"
-        result = self._request("POST", "/chat/completions", {
+        result, headers = self._request("POST", f"{self.openai_base}/chat/completions", {
             "model": model,
             "messages": [
                 {"role": "system", "content": self.redact(instructions)},
@@ -111,4 +135,5 @@ class AIGateway:
                 if type(total_tokens) is not int or total_tokens < 0:
                     total_tokens = input_tokens + output_tokens
                 counts = (input_tokens, output_tokens, total_tokens)
-        return self.redact(answer.strip()), counts
+        cost_cents = _usd_to_cents(headers.get("x-litellm-response-cost"))
+        return self.redact(answer.strip()), counts, cost_cents

@@ -581,18 +581,23 @@ def test_obs_ai_space_and_guardrails():
         "WEBEX_BOT_TOKEN": "fake-webex-token",
         "AI_MODEL": "",
     }
-    response = types.SimpleNamespace(status_code=200)
+    response = types.SimpleNamespace(status_code=200, headers={"x-litellm-response-cost": "0.000634"})
     answer = "### Example answer\n\n- **First step**"
     response.json = lambda: {
         "choices": [{"message": {"content": answer}}],
         "usage": {"prompt_tokens": 1250, "completion_tokens": 75, "total_tokens": 1325},
     }
-    models = types.SimpleNamespace(status_code=200, json=lambda: {"data": [{"id": "gateway-model"}]})
+    models = types.SimpleNamespace(status_code=200, headers={}, json=lambda: {"data": [{"id": "gateway-model"}]})
+    cycle = types.SimpleNamespace(status_code=200, headers={}, json=lambda: {
+        "info": {"budget_duration": "30d", "spend": 2.3456, "max_budget": 50},
+    })
+    unavailable_cycle = types.SimpleNamespace(status_code=403)
     rate_limited = types.SimpleNamespace(status_code=429)
 
     with tempfile.TemporaryDirectory() as tmp, patch.object(webex_main, "WEBEX_DIR", tmp), \
             patch.dict(os.environ, env), patch.object(webex_main, "WebExClient") as client, \
-            patch("ai_gateway.requests.request", side_effect=[models, response, response, rate_limited]) as http, \
+            patch("ai_gateway.requests.request",
+                  side_effect=[models, response, cycle, response, rate_limited, unavailable_cycle]) as http, \
             patch.object(webex_main, "PAGES_ROOT", os.path.join(tmp, "pages")):
         data = Path(tmp) / "data"
         data.mkdir()
@@ -607,7 +612,7 @@ def test_obs_ai_space_and_guardrails():
         bot.state.set_session_for_day(1, parent_id="PRIVATE-SESSION-ID", is_clear=True)
         bot.shift_overrides[(WED, 1)] = "coverage@umbc.edu"
         assert bot.ai_space_id == normalize_room_id(obs_uuid)
-        bot.handle_message("OTHER_SPACE", "ask private question", "proutyr1@umbc.edu")
+        bot.handle_message("OTHER_SPACE", "ask usage", "proutyr1@umbc.edu")
         assert "only available in Obs AI" in bot.client.sent[-1][1]
         bot.handle_message(obs_uuid, "ask", "student@umbc.edu")
         assert "followed by your question" in bot.client.sent[-1][1]
@@ -634,17 +639,18 @@ def test_obs_ai_space_and_guardrails():
                 obs_uuid, "SkyBot ASK Private question\n\n  line two fake-webex-token",
                 "student@umbc.edu", "PARENT"
             )
-        send.assert_called_once_with(
-            obs_uuid, f"{answer}\n\nTokens — 1,250 input · 75 output · 1,325 total",
-            markdown=f"{answer}\n\n_Tokens — 1,250 input · 75 output · 1,325 total_", parent_id="PARENT",
-        )
+        usage = "Tokens — 1,250 input · 75 output · 1,325 total"
+        send.assert_called_once_with(obs_uuid, f"{answer}\n\n{usage}",
+                                     markdown=f"{answer}\n\n_{usage}_", parent_id="PARENT")
+        assert http.call_count == 2
         assert "Private question" not in out.getvalue()
         assert http.call_args_list[0].args == ("GET", "https://gateway.example.edu/v1/models")
-        method, url = http.call_args.args
+        completion = http.call_args
+        method, url = completion.args
         assert (method, url) == ("POST", "https://gateway.example.edu/v1/chat/completions")
-        assert http.call_args.kwargs["headers"] == {"Authorization": "Bearer fake-credential"}
-        assert http.call_args.kwargs["allow_redirects"] is False
-        payload = http.call_args.kwargs["json"]
+        assert completion.kwargs["headers"] == {"Authorization": "Bearer fake-credential"}
+        assert completion.kwargs["allow_redirects"] is False
+        payload = completion.kwargs["json"]
         assert set(payload) == {"model", "messages"} and payload["model"] == "gateway-model"
         system, user = payload["messages"]
         assert system["role"] == "system"
@@ -664,16 +670,29 @@ def test_obs_ai_space_and_guardrails():
                         "coverage@umbc.edu", "fake-webex-token", "fake-credential", "hidden-wiki-key"):
             assert private not in repr(payload)
 
+        guardrails.unlink()
+        with patch.object(bot.client, "send_message") as send:
+            bot.handle_message(obs_uuid, "SkyBot ASK UsAgE", "student@umbc.edu", "PARENT")
+        assert http.call_count == 3
+        assert http.call_args.args == ("GET", "https://gateway.example.edu/key/info")
+        assert http.call_args.kwargs["headers"] == completion.kwargs["headers"]
+        send.assert_called_once_with(
+            obs_uuid, "Last Obs AI run — $0.000634 (0.0634¢)\n"
+            "Gateway key cycle spend — $2.3456 (234.56¢) of $50.00 (5,000¢) (4.69% used)",
+            parent_id="PARENT",
+        )
+
         guardrails.write_text("Use bullets.", encoding="utf-8")
         with patch.object(bot.client, "is_blocked_room", return_value=True):
             bot.handle_message(obs_uuid, "ask blocked", "student@umbc.edu")
-        assert http.call_count == 2
+        assert http.call_count == 3
         first_answer = answer
         answer = "```text\n<@all> fake-credential fake-webex-token Authorization: Bearer fake-upstream-token " + "é" * 4000
+        response.headers = {}
         response.json = lambda: {"choices": [{"message": {"content": answer}}]}
         with patch.object(bot.client, "send_message", wraps=bot.client.send_message) as send:
             bot.handle_message(obs_uuid, "ask another question", "student@umbc.edu")
-        assert http.call_count == 3  # The permitted model is cached.
+        assert http.call_count == 4  # The permitted model is cached.
         assert "Use bullets." in http.call_args.kwargs["json"]["messages"][0]["content"]
         reply = bot.client.sent[-1][1]
         assert "fake-credential" not in reply and "fake-webex-token" not in reply
@@ -684,6 +703,9 @@ def test_obs_ai_space_and_guardrails():
         assert "<@all>" not in markdown and "<@all>" not in reply
 
         bot.handle_message(obs_uuid, "ask retry using APIKEY=hidden-retry-key", "student@umbc.edu")
+        bot.handle_message(obs_uuid, "ask usage", "student@umbc.edu")
+        assert http.call_count == 6
+        assert bot.client.sent[-1][1] == "Last Obs AI run — unavailable\nGateway key cycle spend — unavailable"
         transcript_text = transcript.read_text(encoding="utf-8")
         first, second, failed = map(json.loads, transcript_text.splitlines())
         assert real_dt.datetime.fromisoformat(first["time"]).utcoffset() == real_dt.timedelta(0)
@@ -691,7 +713,9 @@ def test_obs_ai_space_and_guardrails():
         assert first["prompt"] == "Private question\n\n  line two [redacted]"
         assert first["response"] == first_answer
         assert first["usage"] == {"input_tokens": 1250, "output_tokens": 75, "total_tokens": 1325}
+        assert first["cost_cents"] == "0.063400"
         assert second["response"].endswith("é" * 4000) and second["usage"] is None
+        assert second["cost_cents"] is None
         assert failed["status"] == "error" and "HTTP 429" in failed["response"]
         assert failed["prompt"] == "retry using APIKEY=[redacted]"
         assert transcript.stat().st_mode & 0o777 == 0o600
@@ -709,13 +733,20 @@ def test_obs_ai_space_and_guardrails():
         assert "`ask QUESTION`" not in bot.client.sent[-1][1]
         bot.handle_message(obs_uuid, "help", "student@umbc.edu")
         assert "`ask QUESTION`" in bot.client.sent[-1][1]
+        assert "`ask usage`" in bot.client.sent[-1][1]
 
 
 def test_obs_ai_gateway_failures():
+    from decimal import Decimal
+
     from ai_gateway import AIGateway, GatewayError
 
+    assert SkyBotWebEx._format_ai_cost(Decimal("0")) == "$0.00 (0¢)"
+    assert SkyBotWebEx._format_ai_cost(Decimal("123")) == "$1.23 (123¢)"
+    assert SkyBotWebEx._format_ai_cost(Decimal("0.00005")) == "<$0.000001 (<0.0001¢)"
+
     gateway = AIGateway("https://gateway.example.edu/v1/", "fake-credential")
-    models = types.SimpleNamespace(status_code=200, json=lambda: {"data": [{"id": "one"}, {"id": "two"}]})
+    models = types.SimpleNamespace(status_code=200, headers={}, json=lambda: {"data": [{"id": "one"}, {"id": "two"}]})
     with patch("ai_gateway.requests.request", return_value=models) as http:
         try:
             gateway.ask("Question", "Guardrails", "Reference")
@@ -734,12 +765,26 @@ def test_obs_ai_gateway_failures():
             raise AssertionError("A gateway error must be reported safely")
         assert http.call_args.args == ("POST", "https://gateway.example.edu/v1/chat/completions")
 
-    response = types.SimpleNamespace(status_code=200, json=lambda: {
+    response = types.SimpleNamespace(status_code=200, headers={}, json=lambda: {
         "choices": [{"message": {"content": "Answer"}}],
         "usage": {"prompt_tokens": 300, "completion_tokens": 20},
     })
     with patch("ai_gateway.requests.request", return_value=response):
-        assert gateway.ask("Question", "Guardrails", "Reference") == ("Answer", (300, 20, 320))
+        assert gateway.ask("Question", "Guardrails", "Reference") == ("Answer", (300, 20, 320), None)
+        response.headers["x-litellm-response-cost"] = "NaN"
+        assert gateway.ask("Question", "Guardrails", "Reference")[2] is None
+        response.headers["x-litellm-response-cost"] = "0"
+        assert gateway.ask("Question", "Guardrails", "Reference")[2] == Decimal("0")
+
+    info = {"spend": 1.234, "budget_duration": None}
+    response.json = lambda: {"info": info}
+    with patch("ai_gateway.requests.request", return_value=response) as http:
+        assert gateway.cycle_budget_cents() == (None, None)
+        assert http.call_args.args == ("GET", "https://gateway.example.edu/key/info")
+        info.update(spend=0, budget_duration="7d")
+        assert gateway.cycle_budget_cents() == (Decimal("0"), None)
+        info["max_budget"] = 0
+        assert gateway.cycle_budget_cents() == (Decimal("0"), Decimal("0"))
 
 
 def test_obs_ai_dokuwiki_page_search():

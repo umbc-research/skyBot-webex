@@ -14,7 +14,8 @@ ai_gateway.py
   from the configured Obs AI space and reads genai/guardrails.md for each request.
   Model requests include session statuses, assignments by username, command help,
   and relevant wiki excerpts. SkyBot removes credential values from the text.
-  Answers use WebEx Markdown and show token counts when available.
+  Answers use WebEx Markdown and show token counts when available. The ask usage
+  command shows the last model run's cost and gateway key's cycle budget usage.
 
 wiki_pages.py
   Looks up DokuWiki page IDs and searches page text in /var/www/html/data/pages/.
