@@ -21,6 +21,22 @@ as the email address. The `roster` command lists
 Operators and Operators in Training. Each shift pair (ES1/ES2, MS1/MS2, GS1/GS2)
 can have at most one Operator in Training.
 
+## Obs AI
+
+1. Add SkyBot to the **Obs AI** WebEx space. Use the UUID after `space=` in its WebEx link,
+   or run `list_spaces.py` to get its space ID.
+2. Set `OBS_AI_SPACE`, `GATEWAY`, and `APIKEY` in the server's `.env`.
+   Use `https://gateway.aws.genai.umbc.edu` for `GATEWAY`. If the key can use more than one model,
+   set `AI_MODEL` to the model ID you want.
+3. Create `genai/guardrails.md` in the SkyBot directory. You can start with
+   `genai/guardrails.example.md` and replace the sample instructions with your own.
+4. Restart SkyBot to load `.env`, then send `@skyBot ask What is a meridian flip?` in **Obs AI**.
+   SkyBot reads the guardrails file for each request, so edits to that file take effect immediately.
+
+Obs AI can explain current session statuses, upcoming assignments, and SkyBot commands.
+It searches readable DokuWiki pages under `/var/www/html/data/pages/`. Include a page ID
+such as `[[observing:setup]]` in your question to focus on a particular page.
+
 ## Setup
 
 ```

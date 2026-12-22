@@ -17,6 +17,7 @@ data/config.csv
 data/operator_roster.csv
 data/admins.csv
 data/schedules/
+genai/guardrails.md
 
 # Logs
 *.log

@@ -14,6 +14,7 @@ import socket
 import datetime
 import logging
 from functools import wraps
+from pathlib import Path
 from threading import Lock
 
 import dotenv
@@ -21,6 +22,8 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from webex_client import WebExClient, normalize_room_id
+from ai_gateway import AIGateway, GatewayError
+from wiki_pages import PAGES_ROOT, find_excerpts
 from rosters import TRAINED, TRAINING, operator_email, read_operators, save_roster
 from session_manager import SessionManager, SessionStateManager
 from events_manager import EventsManager
@@ -66,7 +69,8 @@ class SkyBotWebEx:
     def __init__(self):
         """Initialize the bot."""
         # WebEx client (bot email is fetched automatically from the token)
-        self.client = WebExClient(token=os.getenv("WEBEX_BOT_TOKEN"))
+        webex_token = os.getenv("WEBEX_BOT_TOKEN")
+        self.client = WebExClient(token=webex_token)
 
         # Session manager (handles threaded messages)
         self.session_manager = SessionManager(client=self.client)
@@ -104,6 +108,17 @@ class SkyBotWebEx:
         self.shift_calling_space_id = normalize_room_id(os.getenv("WEBEX_SHIFT_CALLING_SPACE_ID"))
         self.shift_trading_space_id = normalize_room_id(os.getenv("WEBEX_SHIFT_TRADING_SPACE_ID"))
         self.events_space_id = normalize_room_id(os.getenv("WEBEX_EVENTS_SPACE_ID"))
+        self.ai_space_id = normalize_room_id(os.getenv("OBS_AI_SPACE"))
+        self.ai_gateway = None
+        gateway = os.getenv("GATEWAY", "").strip()
+        api_key = os.getenv("APIKEY", "").strip()
+        if self.ai_space_id and gateway and api_key:
+            try:
+                self.ai_gateway = AIGateway(
+                    gateway, api_key, os.getenv("AI_MODEL", "").strip(), webex_token=webex_token
+                )
+            except ValueError:
+                logging.getLogger(__name__).warning("Obs AI requires an HTTPS GATEWAY base URL.")
 
         self.events = EventsManager(self.client, self.events_space_id)
 
@@ -178,12 +193,17 @@ class SkyBotWebEx:
         """
         # WebEx strips the @mention in group spaces, so the bot may receive
         # "ping" instead of "skybot ping". Strip the "skybot" prefix if present.
-        raw = ' '.join(message_text.split())  # original capitalization, for event titles and space IDs
-        cmd = raw.lower()
-        if cmd.startswith('skybot '):
-            cmd, raw = cmd[7:], raw[7:]  # Remove "skybot " prefix
-        elif cmd == 'skybot':
-            cmd = 'help'
+        message = message_text.strip()
+        parts = message.split(maxsplit=1)
+        if parts and parts[0].lower() == 'skybot':
+            message = parts[1] if len(parts) == 2 else 'help'
+        # Preserve prompt formatting and leave prompt text out of the service log.
+        parts = message.split(maxsplit=1)
+        if parts and parts[0].lower() == 'ask':
+            cmd, raw = 'ask', parts[1] if len(parts) == 2 else ''
+        else:
+            raw = ' '.join(message.split())  # Keep capitalization for event titles and space IDs.
+            cmd = raw.lower()
 
         label = f"skybot {cmd}"
         print(f"{label} called from space {room_id} by user {person_email}")
@@ -237,6 +257,8 @@ class SkyBotWebEx:
             self._cmd_sessions(room_id, parent_id)
         elif cmd == 'roster':
             self._cmd_roster(room_id, parent_id)
+        elif cmd == 'ask':
+            self._cmd_ask(room_id, raw, parent_id)
         elif cmd == 'schedule' or (cmd.startswith('schedule ') and len(cmd.split()) == 2):
             self._cmd_schedule_view(room_id, parent_id, cmd.split()[1] if ' ' in cmd else None)
 
@@ -295,6 +317,64 @@ class SkyBotWebEx:
 
     # === Command Implementations ===
 
+    def _cmd_ask(self, room_id, prompt, parent_id=None):
+        """Send a prompt only from the configured Obs AI space."""
+        if not self.ai_space_id or normalize_room_id(room_id) != self.ai_space_id:
+            self.client.send_message(room_id, "The ask command is only available in Obs AI.", parent_id=parent_id)
+            return
+        if self.client.is_blocked_room(room_id):
+            return
+        if not prompt:
+            self.client.send_message(room_id, "Send ask followed by your question.", parent_id=parent_id)
+            return
+        if self.ai_gateway is None:
+            self.client.send_message(room_id, "Obs AI is awaiting gateway configuration.", parent_id=parent_id)
+            return
+
+        guardrails_path = Path(WEBEX_DIR).resolve() / "genai" / "guardrails.md"
+        try:
+            guardrails = ""
+            if guardrails_path.resolve(strict=True) == guardrails_path:
+                guardrails = guardrails_path.read_text(encoding="utf-8").strip()
+        except (OSError, RuntimeError, UnicodeError):
+            guardrails = ""
+        if not guardrails:
+            self.client.send_message(room_id, "Obs AI is awaiting guardrails configuration.", parent_id=parent_id)
+            return
+
+        try:
+            wiki_excerpts = find_excerpts(Path(PAGES_ROOT), prompt)
+            answer = self.ai_gateway.ask(prompt, guardrails, self._obs_ai_reference(room_id), wiki_excerpts)
+        except GatewayError as error:
+            self.client.send_message(room_id, str(error), parent_id=parent_id)
+            return
+        encoded = answer.encode("utf-8")
+        if len(encoded) > 6000:
+            answer = encoded[:6000].decode("utf-8", errors="ignore").rstrip() + "\n\n[Response shortened]"
+        self.client.send_message(room_id, answer, parent_id=parent_id)
+
+    @_with_session_lock
+    def _obs_ai_reference(self, room_id):
+        """Summarize only information available through SkyBot's public commands."""
+        today = datetime.date.today()
+        lines = [f"Today's local date: {today}", "Session statuses", *self._session_lines(today),
+                 "Assignments for tonight and the next two nights (local time)"]
+        for day in range(3):
+            date = today + datetime.timedelta(days=day)
+            lines.append(str(date))
+            midnight_active = self._ms_active(date)
+            for index, (name, email) in enumerate(self._schedule_for(date)):
+                shift = SHIFT_NAMES[index]
+                if shift.startswith("MS") and not midnight_active:
+                    continue
+                if email == "1":
+                    holder = "Operator needed"
+                else:
+                    holder = str(email if (date, index) in self.shift_overrides else name).split("@", 1)[0]
+                lines.append(f"- {self._shift_label(date, shift)}: {holder}")
+        lines.extend(("", self._help_text(room_id), self._help_text(room_id, admins=True)))
+        return "\n".join(lines)
+
     def _cmd_check_sessions(self, room_id: str, parent_id: str = None):
         """Run the daily check and report back where it was requested."""
         self.client.send_message(room_id, "Checking tonight and the next two nights…", parent_id=parent_id)
@@ -316,6 +396,10 @@ class SkyBotWebEx:
 
     def _cmd_help(self, room_id: str, parent_id: str = None, admins: bool = False):
         """Handle help (everyone) and help admins (admin-only commands)."""
+        help_md = self._help_text(room_id, admins)
+        self.client.send_message(room_id, help_md, markdown=help_md, parent_id=parent_id)
+
+    def _help_text(self, room_id, admins=False):
         if admins:
             help_md = (
                 "**skyBot - Admin commands**\n"
@@ -343,6 +427,9 @@ class SkyBotWebEx:
             )
         else:
             tomorrow = datetime.date.today() + datetime.timedelta(days=1)
+            ai_help = ""
+            if self.ai_space_id and normalize_room_id(room_id) == self.ai_space_id:
+                ai_help = "**Obs AI**\n- `ask QUESTION` - Send a question to the UMBC AI gateway\n\n"
             help_md = (
                 "**skyBot** - the UMBC Observatory helper\n"
                 "skyBot watches the weather for the next three nights, makes a space for every night we can "
@@ -380,9 +467,10 @@ class SkyBotWebEx:
                 "- `ping` - Check that skyBot is awake\n"
                 "- `help` - Show this message\n"
                 "- `help admins` - Commands for admins\n\n"
+                f"{ai_help}"
                 "Full documentation: https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md\n"
             )
-        self.client.send_message(room_id, help_md, markdown=help_md, parent_id=parent_id)
+        return help_md
 
     def _cmd_graph(self, room_id: str, parent_id: str = None):
         """Handle graph command - send weather graph as an embedded image."""
@@ -595,9 +683,13 @@ class SkyBotWebEx:
 
     def _cmd_sessions(self, room_id: str, parent_id: str = None):
         """Handle sessions command - list recent sessions."""
-        lines = ["**Recent Sessions:**", ""]
+        lines = ["**Recent Sessions:**", "", *self._session_lines(datetime.date.today())]
+        self.client.send_message(room_id, "\n".join(lines), parent_id=parent_id)
+
+    def _session_lines(self, today):
+        lines = []
         for i in range(4):
-            date = (datetime.date.today() + datetime.timedelta(days=i)).strftime('%Y-%m-%d')
+            date = today + datetime.timedelta(days=i)
             session = self.state.get_session_for_day(i + 1)
             if session['parent_id']:
                 if session['is_cancelled']:
@@ -610,7 +702,7 @@ class SkyBotWebEx:
             else:
                 lines.append(f"{date}: No session created")
 
-        self.client.send_message(room_id, "\n".join(lines), parent_id=parent_id)
+        return lines
 
     @_with_session_lock
     def _cmd_create_session(self, room_id: str, cmd: str, parent_id: str = None):

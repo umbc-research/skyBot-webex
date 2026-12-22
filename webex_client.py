@@ -81,7 +81,7 @@ class WebExClient:
         Returns:
             The message ID of the sent message
         """
-        if self._is_blocked_room(room_id):
+        if self.is_blocked_room(room_id):
             log.warning("Not posting to space %s: it belongs to a blocked team", room_id)
             return None
 
@@ -98,7 +98,7 @@ class WebExClient:
         message = self.api.messages.create(**kwargs)
         return message.id
 
-    def _is_blocked_room(self, room_id: str) -> bool:
+    def is_blocked_room(self, room_id: str) -> bool:
         if not self.blocked_team_ids:
             return False
         if room_id not in self._room_blocked:

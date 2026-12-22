@@ -9,6 +9,16 @@ webex_main.py
   Replies to unrecognized commands with a short message pointing to help.
   Imports shared modules from the same directory (WeatherCompiler, ScheduleReader).
 
+ai_gateway.py
+  Sends text requests to the UMBC LiteLLM gateway. The ask command uses it only
+  from the configured Obs AI space and reads genai/guardrails.md for each request.
+  Model requests include session statuses, assignments by username, command help,
+  and relevant wiki excerpts. SkyBot removes credential values from the text.
+
+wiki_pages.py
+  Looks up DokuWiki page IDs and searches page text in /var/www/html/data/pages/.
+  Returns excerpts from regular .txt files within that directory.
+
 
 WEBHOOK SERVER
 --------------
@@ -110,6 +120,8 @@ CONFIGURATION
     WEBEX_BOT_TOKEN              - Bot authentication token
     WEBEX_SHIFT_CALLING_SPACE_ID - "Shift Calling" space for daily check announcements
     WEBEX_SHIFT_TRADING_SPACE_ID - Space for shift rosters and trading
+    OBS_AI_SPACE        - Exact WebEx space ID allowed to use the AI gateway
+    GATEWAY, APIKEY, AI_MODEL    - AI gateway URL, key, and model ID
     WEBHOOK_URL                  - Public HTTPS URL WebEx sends events to
     ADMINS                       - Initial admin emails until the Director saves a change
     SCHEDULE_COORDINATOR_EMAIL   - Pinged on session uncancel

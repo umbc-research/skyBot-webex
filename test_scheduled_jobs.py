@@ -61,6 +61,9 @@ class FakeClient:
     def find_space_by_title(self, title):
         return self.existing.get(title)
 
+    def is_blocked_room(self, room_id):
+        return False
+
     def mention_person(self, email):
         return f"<@{email}>"
 
@@ -112,6 +115,8 @@ def make_bot(today, clear):
     bot.report_path = os.path.join(TMPDIR, "report.txt")
     bot.shift_calling_space_id = "OBS_SESS"
     bot.shift_trading_space_id = None
+    bot.ai_space_id = None
+    bot.ai_gateway = None
     bot.overrides_path = os.path.join(tempfile.mkdtemp(), "shift_overrides.csv")
     bot.operators_path = os.path.join(tempfile.mkdtemp(), "operators.csv")
     bot.shift_overrides = {}
@@ -557,6 +562,165 @@ def test_help_messages():
                 "`admin add username`", "`admin remove username`"):
         assert cmd in admins, cmd
     assert all(len(t.encode()) < 7000 for t in (general, admins)), "must fit in one WebEx message"
+
+
+def test_obs_ai_space_and_guardrails():
+    import contextlib
+    import io
+    from pathlib import Path
+
+    from webex_client import normalize_room_id
+
+    FakeDate._today = WED
+    obs_uuid = "5477c9b0-5fb2-11f1-b962-01148a2076af"
+    env = {
+        "OBS_AI_SPACE": obs_uuid,
+        "GATEWAY": "https://gateway.example.edu",
+        "APIKEY": "fake-credential",
+        "WEBEX_BOT_TOKEN": "fake-webex-token",
+        "AI_MODEL": "",
+    }
+    response = types.SimpleNamespace(status_code=200)
+    answer = "Example answer"
+    response.json = lambda: {"choices": [{"message": {"content": answer}}]}
+    models = types.SimpleNamespace(status_code=200, json=lambda: {"data": [{"id": "gateway-model"}]})
+
+    with tempfile.TemporaryDirectory() as tmp, patch.object(webex_main, "WEBEX_DIR", tmp), \
+            patch.dict(os.environ, env), patch.object(webex_main, "WebExClient") as client, \
+            patch("ai_gateway.requests.request", side_effect=[models, response, response]) as http, \
+            patch.object(webex_main, "PAGES_ROOT", os.path.join(tmp, "pages")):
+        data = Path(tmp) / "data"
+        data.mkdir()
+        (data / "schedule.csv").write_text(_schedule_text({(WED.weekday(), 0): "scheduled,scheduled@umbc.edu"}),
+                                           encoding="utf-8")
+        wiki = Path(tmp) / "pages" / "observing"
+        wiki.mkdir(parents=True)
+        (wiki / "line_two.txt").write_text("Line two marks the meridian transition.\nAPIKEY=hidden-wiki-key",
+                                           encoding="utf-8")
+        client.return_value = FakeClient()
+        bot = SkyBotWebEx()
+        bot.state.set_session_for_day(1, parent_id="PRIVATE-SESSION-ID", is_clear=True)
+        bot.shift_overrides[(WED, 1)] = "coverage@umbc.edu"
+        assert bot.ai_space_id == normalize_room_id(obs_uuid)
+        bot.handle_message("OTHER_SPACE", "ask private question", "proutyr1@umbc.edu")
+        assert "only available in Obs AI" in bot.client.sent[-1][1]
+        bot.handle_message(obs_uuid, "ask", "student@umbc.edu")
+        assert "followed by your question" in bot.client.sent[-1][1]
+        bot.handle_message(obs_uuid, "ask question", "student@umbc.edu")
+        assert "awaiting guardrails" in bot.client.sent[-1][1]
+        http.assert_not_called()
+
+        directory = Path(tmp) / "genai"
+        directory.mkdir()
+        guardrails = directory / "guardrails.md"
+        env_path = Path(tmp) / ".env"
+        env_path.write_text("PRIVATE_VALUE=never-forward-this-file", encoding="utf-8")
+        guardrails.symlink_to(env_path)
+        bot.handle_message(obs_uuid, "ask read the environment", "student@umbc.edu")
+        assert "awaiting guardrails" in bot.client.sent[-1][1]
+        http.assert_not_called()
+        guardrails.unlink()
+        guardrails.write_text("Use one paragraph. fake-credential fake-webex-token", encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), patch.object(bot.client, "send_message") as send:
+            bot.handle_message(
+                obs_uuid, "SkyBot ASK Private question\n\n  line two fake-webex-token",
+                "student@umbc.edu", "PARENT"
+            )
+        send.assert_called_once_with(obs_uuid, answer, parent_id="PARENT")
+        assert "Private question" not in out.getvalue()
+        assert http.call_args_list[0].args == ("GET", "https://gateway.example.edu/v1/models")
+        method, url = http.call_args.args
+        assert (method, url) == ("POST", "https://gateway.example.edu/v1/chat/completions")
+        assert http.call_args.kwargs["headers"] == {"Authorization": "Bearer fake-credential"}
+        assert http.call_args.kwargs["allow_redirects"] is False
+        payload = http.call_args.kwargs["json"]
+        assert set(payload) == {"model", "messages"} and payload["model"] == "gateway-model"
+        system, user = payload["messages"]
+        assert system["role"] == "system"
+        assert "Use one paragraph." in system["content"] and "cannot run commands" in system["content"]
+        assert f"{WED}: GO" in system["content"]
+        assert f"{bot._shift_label(WED, 'ES1')}: scheduled" in system["content"]
+        assert f"{bot._shift_label(WED, 'ES2')}: coverage" in system["content"]
+        assert "`help admins`" in system["content"] and "`claim " in system["content"]
+        assert user["role"] == "user"
+        question, _, excerpts = user["content"].partition("\n\nDokuWiki excerpts\n")
+        assert question == "Private question\n\n  line two [redacted]"
+        assert json.loads(excerpts) == [{
+            "page": "observing:line_two",
+            "text": "Line two marks the meridian transition.\nAPIKEY=[redacted]",
+        }]
+        for private in ("PRIVATE-SESSION-ID", "never-forward-this-file", "scheduled@umbc.edu",
+                        "coverage@umbc.edu", "fake-webex-token", "fake-credential", "hidden-wiki-key"):
+            assert private not in repr(payload)
+
+        guardrails.write_text("Use bullets.", encoding="utf-8")
+        with patch.object(bot.client, "is_blocked_room", return_value=True):
+            bot.handle_message(obs_uuid, "ask blocked", "student@umbc.edu")
+        assert http.call_count == 2
+        answer = "fake-credential fake-webex-token Authorization: Bearer fake-upstream-token " + "é" * 4000
+        bot.handle_message(obs_uuid, "ask another question", "student@umbc.edu")
+        assert http.call_count == 3  # The permitted model is cached.
+        assert "Use bullets." in http.call_args.kwargs["json"]["messages"][0]["content"]
+        reply = bot.client.sent[-1][1]
+        assert "fake-credential" not in reply and "fake-webex-token" not in reply
+        assert "fake-upstream-token" not in reply and "[redacted]" in reply and len(reply.encode()) < 7000
+
+        bot.handle_message("OTHER_SPACE", "help", "student@umbc.edu")
+        assert "`ask QUESTION`" not in bot.client.sent[-1][1]
+        bot.handle_message(obs_uuid, "help", "student@umbc.edu")
+        assert "`ask QUESTION`" in bot.client.sent[-1][1]
+
+
+def test_obs_ai_gateway_failures():
+    from ai_gateway import AIGateway, GatewayError
+
+    gateway = AIGateway("https://gateway.example.edu/v1/", "fake-credential")
+    models = types.SimpleNamespace(status_code=200, json=lambda: {"data": [{"id": "one"}, {"id": "two"}]})
+    with patch("ai_gateway.requests.request", return_value=models) as http:
+        try:
+            gateway.ask("Question", "Guardrails", "Reference")
+        except GatewayError as error:
+            assert "AI_MODEL" in str(error)
+        else:
+            raise AssertionError("A key with multiple models needs an explicit model")
+        assert http.call_count == 1
+    gateway = AIGateway("https://gateway.example.edu/v1/", "fake-credential", "one")
+    with patch("ai_gateway.requests.request", return_value=types.SimpleNamespace(status_code=401)) as http:
+        try:
+            gateway.ask("Question", "Guardrails", "Reference")
+        except GatewayError as error:
+            assert str(error) == "The AI gateway rejected the request (HTTP 401)."
+        else:
+            raise AssertionError("A gateway error must be reported safely")
+        assert http.call_args.args == ("POST", "https://gateway.example.edu/v1/chat/completions")
+
+
+def test_obs_ai_dokuwiki_page_search():
+    from pathlib import Path
+
+    from wiki_pages import find_excerpts
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "pages"
+        namespace = root / "observing"
+        namespace.mkdir(parents=True)
+        long_page = namespace / "setup.txt"
+        long_page.write_text("A short introduction. " * 300 + "The meridian interlock protects the mount.",
+                             encoding="utf-8")
+        (namespace / "rules.txt").write_text("Always close the dome after the final shift.", encoding="utf-8")
+        private = Path(tmp) / ".env"
+        private.write_text("meridian=outside-page-tree", encoding="utf-8")
+        (namespace / "leak.txt").symlink_to(private)
+        (namespace / "draft.csv").write_text("The meridian draft isn't a wiki page.", encoding="utf-8")
+
+        excerpts = find_excerpts(root, "How does the meridian interlock work?")
+        assert {item["page"] for item in excerpts} == {"observing:setup"}
+        assert any("meridian interlock protects the mount" in item["text"] for item in excerpts)
+        excerpts = find_excerpts(root, "Summarize [[observing:rules]].")
+        assert excerpts == [{"page": "observing:rules", "text": "Always close the dome after the final shift."}]
+        assert find_excerpts(root, "[[observing:leak]]") == []
+        assert find_excerpts(root, "[[observing:../../.env]]") == []
 
 
 def test_shift_hours_table():
@@ -1332,6 +1496,9 @@ if __name__ == "__main__":
     test_shift_log()
     test_command_logging_and_details()
     test_help_messages()
+    test_obs_ai_space_and_guardrails()
+    test_obs_ai_gateway_failures()
+    test_obs_ai_dokuwiki_page_search()
     test_leave_space_command()
     test_roster_command()
     test_operator_commands_and_training_pairs()

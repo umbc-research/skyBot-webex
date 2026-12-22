@@ -35,6 +35,8 @@ webhook_server.py   — Flask app: receives incoming WebEx webhook POSTs, routes
 WeatherCompiler.py  — Fetches NOAA + ClearOutside data, computes cloud cover forecasts
 ScheduleReader.py   — Reads/writes one weekly schedule file (one per schedule cycle)
 rosters.py          — Reads the operator roster and saves roster files atomically
+ai_gateway.py       — Sends text requests to the UMBC LiteLLM gateway
+wiki_pages.py       — Searches the local DokuWiki page tree
 htmlParser.py       — Scrapes NOAA and ClearOutside HTML pages
 list_spaces.py      — Utility: prints all teams/spaces the bot is in (for finding space IDs)
 create_events_space.py — Utility: creates the standalone "Events" space (idempotent)
@@ -237,6 +239,27 @@ All general commands work from any space the bot is in.
 
 An unrecognized command gets a short reply pointing to `help`.
 
+### Obs AI
+
+In **Obs AI**, send `@skyBot ask QUESTION` to ask the UMBC AI gateway. SkyBot checks
+the exact configured WebEx space ID before making any gateway request. Any member of
+that space can use the command. Each question includes the current session statuses,
+shift assignments for tonight and the next two nights (usernames only), and SkyBot's
+command help.
+
+SkyBot searches regular `.txt` DokuWiki pages in `/var/www/html/data/pages/` and
+includes relevant excerpts with their page IDs. Include a page ID in double brackets,
+such as `[[observing:setup]]`, to search that page specifically. The SkyBot service account
+needs read access to the page files and traversal access to their directories.
+
+Create `genai/guardrails.md` from the example or write your own UTF-8 instructions.
+SkyBot reads it on each request and waits for a readable, nonempty file before
+contacting the gateway. The file is ignored by git. The model receives text only and
+has no access to files or tools. SkyBot refuses symlinks for the guardrails and wiki
+page files, removes the configured gateway key, WebEx token, and recognizable
+credential fields from model input and replies, and leaves questions out of the
+command log. The gateway key goes in the request's HTTPS authorization header.
+
 **`skybot` prefix:** In group spaces, users @mention the bot, which WebEx strips. The bot also explicitly accepts a `skybot` prefix and strips it. Bare `skybot` with no command → `help`.
 
 ### Admin-only commands
@@ -423,6 +446,10 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | `WEBEX_SHIFT_CALLING_SPACE_ID` | "Shift Calling" space: daily check summaries and evening check status posts |
 | `WEBEX_SHIFT_TRADING_SPACE_ID` | Space where shift rosters are posted when a session space is created |
 | `WEBEX_EVENTS_SPACE_ID` | "Events" space for observatory event cards (open house, tours, timesheets); cards skipped if unset |
+| `OBS_AI_SPACE` | Exact WebEx space ID allowed to use `ask`. Use `list_spaces.py` after adding SkyBot to Obs AI |
+| `GATEWAY` | HTTPS base URL for the LiteLLM gateway, for example `https://gateway.aws.genai.umbc.edu` |
+| `APIKEY` | Gateway API key, kept in the server's `.env` |
+| `AI_MODEL` | Gateway model ID. SkyBot can infer it if the key has access to exactly one named model |
 | `WEBEX_OBS_TEAM_ID` | Team every `Obs Ses` space is created in (the bot must be a member of it); session spaces are standalone if unset |
 | `BLOCKED_TEAM_IDS` | Comma-separated team IDs the bot must never write to (posts to spaces in those teams are skipped and logged; those spaces are never adopted) |
 | `WEBHOOK_URL` | Full public HTTPS URL that forwards to the bot's `/webhook` (e.g. `https://obs-web.rs.umbc.edu/webhook`); the bot registers it with WebEx exactly as written |
