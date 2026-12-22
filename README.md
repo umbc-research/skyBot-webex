@@ -36,7 +36,8 @@ can have at most one Operator in Training.
 Obs AI can explain current session statuses, upcoming assignments, and SkyBot commands.
 It searches readable DokuWiki pages under `/var/www/html/data/pages/`. Include a page ID
 such as `[[observing:setup]]` in your question to focus on a particular page.
-Each answer includes the gateway's input, output, and total token counts when available.
+Answers render as WebEx Markdown and include token counts when available. SkyBot keeps a
+redacted transcript of gateway prompts, responses, and errors in `data/obs_ai.jsonl`.
 
 ## Setup
 

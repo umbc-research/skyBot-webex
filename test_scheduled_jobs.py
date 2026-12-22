@@ -27,7 +27,8 @@ class FakeDate(real_dt.date):
 
 # Point webex_main's datetime at a shim so tests control "today"
 webex_main.datetime = types.SimpleNamespace(
-    date=FakeDate, timedelta=real_dt.timedelta, datetime=real_dt.datetime, time=real_dt.time
+    date=FakeDate, timedelta=real_dt.timedelta, datetime=real_dt.datetime, time=real_dt.time,
+    timezone=real_dt.timezone,
 )
 
 
@@ -581,16 +582,17 @@ def test_obs_ai_space_and_guardrails():
         "AI_MODEL": "",
     }
     response = types.SimpleNamespace(status_code=200)
-    answer = "Example answer"
+    answer = "### Example answer\n\n- **First step**"
     response.json = lambda: {
         "choices": [{"message": {"content": answer}}],
         "usage": {"prompt_tokens": 1250, "completion_tokens": 75, "total_tokens": 1325},
     }
     models = types.SimpleNamespace(status_code=200, json=lambda: {"data": [{"id": "gateway-model"}]})
+    rate_limited = types.SimpleNamespace(status_code=429)
 
     with tempfile.TemporaryDirectory() as tmp, patch.object(webex_main, "WEBEX_DIR", tmp), \
             patch.dict(os.environ, env), patch.object(webex_main, "WebExClient") as client, \
-            patch("ai_gateway.requests.request", side_effect=[models, response, response]) as http, \
+            patch("ai_gateway.requests.request", side_effect=[models, response, response, rate_limited]) as http, \
             patch.object(webex_main, "PAGES_ROOT", os.path.join(tmp, "pages")):
         data = Path(tmp) / "data"
         data.mkdir()
@@ -612,6 +614,8 @@ def test_obs_ai_space_and_guardrails():
         bot.handle_message(obs_uuid, "ask question", "student@umbc.edu")
         assert "awaiting guardrails" in bot.client.sent[-1][1]
         http.assert_not_called()
+        transcript = Path(bot.ai_transcript_path)
+        assert not transcript.exists()
 
         directory = Path(tmp) / "genai"
         directory.mkdir()
@@ -631,7 +635,8 @@ def test_obs_ai_space_and_guardrails():
                 "student@umbc.edu", "PARENT"
             )
         send.assert_called_once_with(
-            obs_uuid, f"{answer}\n\nTokens — 1,250 input · 75 output · 1,325 total", parent_id="PARENT"
+            obs_uuid, f"{answer}\n\nTokens — 1,250 input · 75 output · 1,325 total",
+            markdown=f"{answer}\n\n_Tokens — 1,250 input · 75 output · 1,325 total_", parent_id="PARENT",
         )
         assert "Private question" not in out.getvalue()
         assert http.call_args_list[0].args == ("GET", "https://gateway.example.edu/v1/models")
@@ -663,15 +668,42 @@ def test_obs_ai_space_and_guardrails():
         with patch.object(bot.client, "is_blocked_room", return_value=True):
             bot.handle_message(obs_uuid, "ask blocked", "student@umbc.edu")
         assert http.call_count == 2
-        answer = "fake-credential fake-webex-token Authorization: Bearer fake-upstream-token " + "é" * 4000
+        first_answer = answer
+        answer = "```text\n<@all> fake-credential fake-webex-token Authorization: Bearer fake-upstream-token " + "é" * 4000
         response.json = lambda: {"choices": [{"message": {"content": answer}}]}
-        bot.handle_message(obs_uuid, "ask another question", "student@umbc.edu")
+        with patch.object(bot.client, "send_message", wraps=bot.client.send_message) as send:
+            bot.handle_message(obs_uuid, "ask another question", "student@umbc.edu")
         assert http.call_count == 3  # The permitted model is cached.
         assert "Use bullets." in http.call_args.kwargs["json"]["messages"][0]["content"]
         reply = bot.client.sent[-1][1]
         assert "fake-credential" not in reply and "fake-webex-token" not in reply
         assert "fake-upstream-token" not in reply and "[redacted]" in reply and len(reply.encode()) < 7000
         assert reply.endswith("[Response shortened]\n\nToken usage unavailable.")
+        markdown = send.call_args.kwargs["markdown"]
+        assert markdown.endswith("\n```\n\n[Response shortened]\n\n_Token usage unavailable._")
+        assert "<@all>" not in markdown and "<@all>" not in reply
+
+        bot.handle_message(obs_uuid, "ask retry using APIKEY=hidden-retry-key", "student@umbc.edu")
+        transcript_text = transcript.read_text(encoding="utf-8")
+        first, second, failed = map(json.loads, transcript_text.splitlines())
+        assert real_dt.datetime.fromisoformat(first["time"]).utcoffset() == real_dt.timedelta(0)
+        assert first["username"] == "student" and first["status"] == "ok"
+        assert first["prompt"] == "Private question\n\n  line two [redacted]"
+        assert first["response"] == first_answer
+        assert first["usage"] == {"input_tokens": 1250, "output_tokens": 75, "total_tokens": 1325}
+        assert second["response"].endswith("é" * 4000) and second["usage"] is None
+        assert failed["status"] == "error" and "HTTP 429" in failed["response"]
+        assert failed["prompt"] == "retry using APIKEY=[redacted]"
+        assert transcript.stat().st_mode & 0o777 == 0o600
+        for secret in ("fake-credential", "fake-webex-token", "fake-upstream-token", "hidden-retry-key"):
+            assert secret not in transcript_text
+
+        bot.ai_transcript_path = str(Path(tmp) / "missing" / "obs_ai.jsonl")
+        logger = webex_main.logging.getLogger(webex_main.__name__)
+        with patch("ai_gateway.requests.request", return_value=response), patch.object(logger, "exception") as log:
+            bot.handle_message(obs_uuid, "ask despite a log error", "student@umbc.edu")
+        log.assert_called_once_with("Could not write the Obs AI transcript")
+        assert bot.client.sent[-1][1].endswith("Token usage unavailable.")
 
         bot.handle_message("OTHER_SPACE", "help", "student@umbc.edu")
         assert "`ask QUESTION`" not in bot.client.sent[-1][1]

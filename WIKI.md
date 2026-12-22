@@ -247,7 +247,7 @@ that space can use the command. Each question includes the current session statu
 shift assignments for tonight and the next two nights (usernames only), and SkyBot's
 command help.
 
-Each answer ends with the input, output, and total tokens when the gateway provides
+Answers render in WebEx Markdown and end with the input, output, and total tokens when the gateway provides
 usage data. Input includes the question, instructions, and reference text sent to the
 model. If the gateway leaves out the total, SkyBot adds the input and output counts.
 
@@ -263,6 +263,11 @@ has no access to files or tools. SkyBot refuses symlinks for the guardrails and 
 page files, removes the configured gateway key, WebEx token, and recognizable
 credential fields from model input and replies, and leaves questions out of the
 command log. The gateway key goes in the request's HTTPS authorization header.
+
+SkyBot records each gateway exchange in `data/obs_ai.jsonl`, with a UTC timestamp,
+username, redacted question, full redacted answer or gateway error, and token usage
+when available. The file is git-ignored and created with mode `0600`. Log write errors
+go to the service log, and SkyBot still sends the reply.
 
 **`skybot` prefix:** In group spaces, users @mention the bot, which WebEx strips. The bot also explicitly accepts a `skybot` prefix and strips it. Bare `skybot` with no command → `help`.
 

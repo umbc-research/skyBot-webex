@@ -7,6 +7,7 @@ Observatory session management bot for WebEx.
 import os
 import sys
 import csv
+import json
 import re
 import secrets
 import shutil
@@ -44,6 +45,7 @@ dotenv.load_dotenv(os.path.join(WEBEX_DIR, '.env'))
 TIMESHEETS_ANCHOR = datetime.date(2026, 8, 24)
 TIMESHEETS_TITLE = "TIMESHEETS DUE"
 SESSION_LOCK = Lock()
+AI_TRANSCRIPT_LOCK = Lock()
 DIRECTOR_EMAIL = "proutyr1@umbc.edu"
 UMBC_USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
 SHIFT_NAMES = ['ES1', 'ES2', 'MS1', 'MS2', 'GS1', 'GS2']
@@ -109,6 +111,7 @@ class SkyBotWebEx:
         self.shift_trading_space_id = normalize_room_id(os.getenv("WEBEX_SHIFT_TRADING_SPACE_ID"))
         self.events_space_id = normalize_room_id(os.getenv("WEBEX_EVENTS_SPACE_ID"))
         self.ai_space_id = normalize_room_id(os.getenv("OBS_AI_SPACE"))
+        self.ai_transcript_path = os.path.join(WEBEX_DIR, "data/obs_ai.jsonl")
         self.ai_gateway = None
         gateway = os.getenv("GATEWAY", "").strip()
         api_key = os.getenv("APIKEY", "").strip()
@@ -258,7 +261,7 @@ class SkyBotWebEx:
         elif cmd == 'roster':
             self._cmd_roster(room_id, parent_id)
         elif cmd == 'ask':
-            self._cmd_ask(room_id, raw, parent_id)
+            self._cmd_ask(room_id, raw, person_email, parent_id)
         elif cmd == 'schedule' or (cmd.startswith('schedule ') and len(cmd.split()) == 2):
             self._cmd_schedule_view(room_id, parent_id, cmd.split()[1] if ' ' in cmd else None)
 
@@ -317,7 +320,7 @@ class SkyBotWebEx:
 
     # === Command Implementations ===
 
-    def _cmd_ask(self, room_id, prompt, parent_id=None):
+    def _cmd_ask(self, room_id, prompt, person_email, parent_id=None):
         """Send a prompt only from the configured Obs AI space."""
         if not self.ai_space_id or normalize_room_id(room_id) != self.ai_space_id:
             self.client.send_message(room_id, "The ask command is only available in Obs AI.", parent_id=parent_id)
@@ -346,16 +349,60 @@ class SkyBotWebEx:
             wiki_excerpts = find_excerpts(Path(PAGES_ROOT), prompt)
             answer, counts = self.ai_gateway.ask(prompt, guardrails, self._obs_ai_reference(room_id), wiki_excerpts)
         except GatewayError as error:
-            self.client.send_message(room_id, str(error), parent_id=parent_id)
+            answer = str(error)
+            self._log_ai_exchange(person_email, prompt, answer, status="error")
+            self.client.send_message(room_id, answer, parent_id=parent_id)
             return
+        self._log_ai_exchange(person_email, prompt, answer, status="ok", counts=counts)
+        answer = re.sub(r"<@([^>\n]+)>", r"@\1", answer)
         encoded = answer.encode("utf-8")
+        shortened = ""
         if len(encoded) > 6000:
-            answer = encoded[:6000].decode("utf-8", errors="ignore").rstrip() + "\n\n[Response shortened]"
+            answer = encoded[:6000].decode("utf-8", errors="ignore").rstrip()
+            shortened = "\n\n[Response shortened]"
         usage = "Token usage unavailable."
         if counts is not None:
             input_tokens, output_tokens, total_tokens = counts
             usage = f"Tokens — {input_tokens:,} input · {output_tokens:,} output · {total_tokens:,} total"
-        self.client.send_message(room_id, f"{answer}\n\n{usage}", parent_id=parent_id)
+        markdown = self._ai_markdown(answer)
+        self.client.send_message(
+            room_id, f"{answer}{shortened}\n\n{usage}",
+            markdown=f"{markdown}{shortened}\n\n_{usage}_", parent_id=parent_id,
+        )
+
+    @staticmethod
+    def _ai_markdown(answer):
+        """Close an unfinished code fence to keep the token footer outside it."""
+        fence = None
+        for match in re.finditer(r"(?m)^ {0,3}(`{3,}|~{3,})([^\n]*)$", answer):
+            marker, rest = match.groups()
+            if fence is None:
+                fence = marker
+            elif marker.startswith(fence) and not rest.strip():
+                fence = None
+        if fence is not None:
+            answer += f"\n{fence}"
+        return answer
+
+    def _log_ai_exchange(self, person_email, prompt, answer, *, status, counts=None):
+        """Append a sanitized exchange without interrupting chat if logging fails."""
+        record = {
+            "time": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "username": self.ai_gateway.redact(person_email.split("@", 1)[0]),
+            "status": status,
+            "prompt": self.ai_gateway.redact(prompt),
+            "response": self.ai_gateway.redact(answer),
+            "usage": dict(zip(("input_tokens", "output_tokens", "total_tokens"), counts)) if counts else None,
+        }
+        try:
+            line = json.dumps(record, ensure_ascii=False) + "\n"
+            with AI_TRANSCRIPT_LOCK:
+                flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
+                with os.fdopen(os.open(self.ai_transcript_path, flags, 0o600), "a", encoding="utf-8") as f:
+                    os.fchmod(f.fileno(), 0o600)
+                    f.write(line)
+        except (OSError, UnicodeError):
+            logging.getLogger(__name__).exception("Could not write the Obs AI transcript")
 
     @_with_session_lock
     def _obs_ai_reference(self, room_id):

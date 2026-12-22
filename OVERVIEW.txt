@@ -14,7 +14,7 @@ ai_gateway.py
   from the configured Obs AI space and reads genai/guardrails.md for each request.
   Model requests include session statuses, assignments by username, command help,
   and relevant wiki excerpts. SkyBot removes credential values from the text.
-  Answers include the gateway's input, output, and total token counts when available.
+  Answers use WebEx Markdown and show token counts when available.
 
 wiki_pages.py
   Looks up DokuWiki page IDs and searches page text in /var/www/html/data/pages/.
@@ -96,6 +96,10 @@ data/operator_roster.csv   (created by the bot; not in git)
   Each row contains a username and level (training or trained). SkyBot derives email
   addresses as username@umbc.edu. Shift assignments allow at most one Operator in
   Training per pair (ES1/ES2, MS1/MS2, GS1/GS2).
+
+data/obs_ai.jsonl   (created by the bot; not in git)
+  One JSON record per gateway exchange, with UTC time, username, redacted prompt
+  and response, outcome, and token counts when available. File permissions are 0600.
 
 data/admins.csv   (created on the first admin change; not in git)
   One email per delegated admin. The Director (proutyr1@umbc.edu) can change this
