@@ -9,6 +9,12 @@ file-by-file overview is in [OVERVIEW.txt](OVERVIEW.txt).
 
 Admins can send `@skyBot leave space` inside an old group space to remove SkyBot from it.
 
+Admins can add someone with `@skyBot operator add username training` and update
+their level with `@skyBot operator level username trained`. SkyBot uses `username@umbc.edu`
+as the email address. The `roster` command lists
+Operators and Operators in Training. Each shift pair (ES1/ES2, MS1/MS2, GS1/GS2)
+can have at most one Operator in Training.
+
 ## Setup
 
 ```

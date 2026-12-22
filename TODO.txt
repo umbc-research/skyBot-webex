@@ -20,6 +20,10 @@ PROGRESS UPDATE - 2026-12-17
 
 PROGRESS UPDATE - 2026-08-20
 ----------------------------
+  - Admins can add operators and set their level in WebEx. The roster lists Operators
+    in Training, and each weekly or one-night shift pair allows at most one trainee.
+    The live roster is seeded from data/operators.csv on the first startup. Both
+    files infer the UMBC email address from the username.
   - Real operator emails populated in data/operators.csv (roster of 8).
   - ADMINS set to the 4 admins; SCHEDULE_COORDINATOR_EMAIL = vpalaci2@umbc.edu.
   - data/schedule.csv rebuilt from the latest GitHub schedule (origin/main).

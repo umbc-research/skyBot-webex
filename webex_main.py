@@ -20,6 +20,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from webex_client import WebExClient, normalize_room_id
+from operator_roster import TRAINED, TRAINING, operator_email, read_operators, save_operators
 from session_manager import SessionManager, SessionStateManager
 from events_manager import EventsManager
 from webhook_server import app, set_bot
@@ -75,7 +76,10 @@ class SkyBotWebEx:
 
         # One-night shift trades/claims (they don't change the weekly schedule)
         self.overrides_path = os.path.join(WEBEX_DIR, "data/shift_overrides.csv")
-        self.operators_path = os.path.join(WEBEX_DIR, "data/operators.csv")
+        self.operators_path = os.path.join(WEBEX_DIR, "data/operator_roster.csv")
+        if not os.path.exists(self.operators_path):
+            seed = os.path.join(WEBEX_DIR, "data/operators.csv")
+            save_operators(self.operators_path, read_operators(seed))
         self.shift_log_path = os.path.join(WEBEX_DIR, "data/shift_log.csv")
         self.changes_path = os.path.join(WEBEX_DIR, "data/shift_changes.csv")
         self._load_overrides()
@@ -232,6 +236,9 @@ class SkyBotWebEx:
             self._cmd_drop_shift(room_id, cmd, person_email, parent_id)
 
         # Admin-only commands
+        elif cmd == 'operator' or cmd.startswith('operator '):
+            if self._check_admin(person_email, room_id, parent_id):
+                self._cmd_operator(room_id, cmd, parent_id)
         elif cmd == 'check sessions':
             if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_check_sessions(room_id, parent_id)
@@ -303,7 +310,9 @@ class SkyBotWebEx:
                 "- `create session YYYY-MM-DD` - Make a session space by hand (today through two days out)\n"
                 "- `cancel` / `uncancel` - Cancel or restore a session. Send it inside that night's session space\n"
                 "- `leave space` - Remove SkyBot from the group space where you send this command\n\n"
-                "**Schedule**\n"
+                "**Operators and schedule**\n"
+                "- `operator add username training|trained` - Add someone by UMBC username and level\n"
+                "- `operator level username training|trained` - Change an existing operator's level\n"
                 "- `schedule [next] mon ES1 username` - Change this cycle's weekly schedule, or the next cycle's with `next` (you can also name any date inside a cycle)\n"
                 "- `trade YYYY-MM-DD SHIFT email` - Move any shift to someone else, even if it isn't yours\n"
                 "- `drop YYYY-MM-DD SHIFT` - Open up any shift and ask for coverage\n"
@@ -331,7 +340,7 @@ class SkyBotWebEx:
                 "- `graph` - Weather graph for the next 48 hours\n\n"
                 "**Sessions and shifts**\n"
                 "- `sessions` - Which upcoming nights are GO, cancelled, or still pending\n"
-                "- `roster` - Who the admins and operators are (usernames)\n"
+                "- `roster` - Admins, Operators, and Operators in Training (usernames)\n"
                 "- `schedule` - The schedule for this cycle (about a month), plus any one-night changes. `schedule next` shows the next cycle\n"
                 f"- `claim {tomorrow} GS1` - Take a shift that has no operator yet\n"
                 f"- `trade {tomorrow} GS1 name@umbc.edu` - Give your own shift to someone else\n"
@@ -339,7 +348,9 @@ class SkyBotWebEx:
                 "Shifts: ES = Evening Shift, MS = Midnight Shift, GS = Graveyard Shift, each with a 1 and a 2 "
                 "(ES1, ES2, MS1, MS2, GS1, GS2). Dates are YYYY-MM-DD, "
                 "and `claim`, `trade` and `drop` work for tonight and the next two nights. "
-                "Operators and admins can claim a shift; `roster` shows who they are. Nobody can hold both shifts of a pair (ES1 and ES2, MS1 and MS2, GS1 and GS2) on the same night, because they overlap.\n\n"
+                "Operators, Operators in Training, and admins can claim shifts. Nobody can hold both "
+                "shifts of a pair (ES1 and ES2, MS1 and MS2, GS1 and GS2). Each pair can have at most one "
+                "Operator in Training.\n\n"
                 "**Shift hours**\n"
                 "Shift hours change through the year as the nights get longer and shorter, and the long winter nights "
                 "(late October to late March) add the two Midnight shifts. Each session space shows that night's hours next to every shift, "
@@ -375,22 +386,81 @@ class SkyBotWebEx:
         self.client.send_message(room_id, details, details, parent_id=parent_id)
 
     def _cmd_roster(self, room_id: str, parent_id: str = None):
-        """Handle roster command - usernames of admins and operators."""
+        """List usernames by role and operator level."""
         admins = sorted({e.split('@')[0].lower() for e in self.admins})
-        operators = set()
-        try:
-            with open(self.operators_path) as f:
-                operators = {line.split(',')[0].strip().lower() for line in f if line.strip()}
-        except FileNotFoundError:
-            pass
-        operators = sorted(operators)
+        roster = read_operators(self.operators_path)
+        operators = sorted(name for name, level in roster.items() if level == TRAINED)
+        trainees = sorted(name for name, level in roster.items() if level == TRAINING)
 
         def section(title, names):
             return f"**{title}** ({len(names)})\n{', '.join(names) if names else 'none'}"
 
-        msg = section("Admins", admins) + "\n\n" + section("Operators on the roster", operators)
+        msg = "\n\n".join((section("Admins", admins), section("Operators", operators),
+                           section("Operators in Training", trainees)))
         self.client.send_message(room_id, msg, markdown=msg, parent_id=parent_id)
 
+    @_with_session_lock
+    def _cmd_operator(self, room_id: str, cmd: str, parent_id: str = None):
+        """Add a roster entry or change an existing operator's level."""
+        args = cmd.split()
+        adding = len(args) == 4 and args[1] == 'add'
+        changing = len(args) == 4 and args[1] == 'level'
+        if not (adding or changing) or args[-1] not in (TRAINING, TRAINED):
+            self.client.send_message(
+                room_id, "Use `operator add USERNAME training|trained` or "
+                "`operator level USERNAME training|trained`.", parent_id=parent_id
+            )
+            return
+
+        username, level = args[2], args[-1]
+        roster = read_operators(self.operators_path)
+        previous = roster.get(username)
+        if adding:
+            if username in ('0', '1') or not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", username):
+                self.client.send_message(room_id, "Enter a valid UMBC username.", parent_id=parent_id)
+                return
+            if previous:
+                self.client.send_message(room_id, "That username is already on the roster.", parent_id=parent_id)
+                return
+        elif previous is None:
+            self.client.send_message(room_id, f"{username} is not on the roster.", parent_id=parent_id)
+            return
+
+        if level == TRAINING and previous != TRAINING:
+            trainees = {operator_email(name) for name, status in roster.items() if status == TRAINING}
+            conflict = self._training_level_conflict(operator_email(username), trainees)
+            if conflict:
+                date, first, second = conflict
+                self.client.send_message(
+                    room_id, f"Changing {username} to training would put two Operators in Training "
+                    f"on {first}/{second} on {date}. Change those assignments first.", parent_id=parent_id
+                )
+                return
+
+        roster[username] = level
+        save_operators(self.operators_path, roster)
+        role = "an Operator in Training" if level == TRAINING else "an Operator"
+        self.client.send_message(room_id, f"{username} is now {role}.", parent_id=parent_id)
+
+    def _training_level_conflict(self, email, trainees):
+        """Find an upcoming weekly or one-night pairing that a level change would invalidate."""
+        if not trainees:
+            return None
+        today = datetime.date.today()
+        next_start = shifts.cycle_bounds(today)[1] + datetime.timedelta(days=1)
+        last = shifts.cycle_bounds(next_start)[1]
+        for offset in range((last - today).days + 1):
+            date = today + datetime.timedelta(days=offset)
+            weekly = self._reader_for(date).getSchedule(date.weekday())
+            for schedule in (weekly, self._schedule_for(date)):
+                for first in range(0, len(SHIFT_NAMES), 2):
+                    second = first + 1
+                    holders = {str(schedule[i][1]).lower() for i in (first, second)}
+                    if email in holders and holders & trainees:
+                        return date, SHIFT_NAMES[first], SHIFT_NAMES[second]
+        return None
+
+    @_with_session_lock
     def _cmd_schedule_view(self, room_id: str, parent_id: str = None, token: str = None):
         """Handle `schedule` (anyone): the weekly schedule for this cycle and any one-night changes,
         or `schedule next` / `schedule YYYY-MM-DD` for another cycle. Usernames only."""
@@ -609,17 +679,40 @@ class SkyBotWebEx:
         }
         self.client.send_message(room_id, messages[mode], parent_id=parent_id)
 
-    def _weekly_pair_conflict(self, reader, day_s: str, shift_s: str, username: str):
-        """(day name, partner shift) if `username` already holds the partner shift (ES1/ES2,
-        MS1/MS2, GS1/GS2) that weekday in this cycle's schedule, else None. Input that doesn't
-        parse is left for the schedule editor to reject."""
+    def _weekly_pair_conflict(self, reader, cycle, day_s: str, shift_s: str, username: str):
+        """Explain a conflict with the partner shift in the weekly or one-night schedule."""
         day_s, shift_s = day_s.lower(), shift_s.upper()
         day = next((i for i, n in enumerate(DAY_FULL_NAMES) if day_s in (n, n[:3])), None)
         if day is None or shift_s not in SHIFT_NAMES:
             return None
-        partner = SHIFT_NAMES.index(shift_s) ^ 1
-        if str(reader.schedule[day][partner][0]).lower() == username.lower():
-            return DAY_FULL_NAMES[day].capitalize(), SHIFT_NAMES[partner]
+        index = SHIFT_NAMES.index(shift_s)
+        partner = index ^ 1
+        partner_name, partner_email = reader.schedule[day][partner]
+        partner_shift = SHIFT_NAMES[partner]
+        day_name = DAY_FULL_NAMES[day].capitalize()
+        operators = read_operators(self.operators_path)
+        level = operators.get(username.lower())
+        email = operator_email(username.lower()) if level else None
+        if str(partner_name).lower() == username.lower() or email == str(partner_email).lower():
+            return (f"{username} already has {partner_shift} on {day_name}s in this cycle, which overlaps "
+                    f"{shift_s}. Nobody can hold both shifts of a pair.")
+
+        trainees = {operator_email(name) for name, status in operators.items() if status == TRAINING}
+        if level == TRAINING and str(partner_email).lower() in trainees:
+            return (f"{partner_shift} on {day_name}s already has an Operator in Training. "
+                    f"Only one Operator in Training can be assigned to the {shift_s}/{partner_shift} pair.")
+
+        today = datetime.date.today()
+        for (date, i), holder in sorted(self.shift_overrides.items()):
+            if (i != partner or not max(today, cycle[0]) <= date <= cycle[1]
+                    or date.weekday() != day or (date, index) in self.shift_overrides):
+                continue
+            if email == holder.lower():
+                return (f"{username} already has {partner_shift} on {date}, which overlaps {shift_s}. "
+                        "Nobody can hold both shifts of a pair.")
+            if level == TRAINING and holder.lower() in trainees:
+                return (f"{partner_shift} on {date} already has an Operator in Training. "
+                        f"Only one Operator in Training can be assigned to the {shift_s}/{partner_shift} pair.")
         return None
 
     @_with_session_lock
@@ -645,15 +738,9 @@ class SkyBotWebEx:
         day_s, shift_s, username = args
         reader = self._reader_for(cycle[0])
 
-        conflict = self._weekly_pair_conflict(reader, day_s, shift_s, username)
+        conflict = self._weekly_pair_conflict(reader, cycle, day_s, shift_s, username)
         if conflict:
-            day_name, partner = conflict
-            self.client.send_message(
-                room_id,
-                f"{username} already has {partner} on {day_name}s in this cycle, which overlaps "
-                f"{shift_s.upper()}. Nobody can hold both shifts of a pair.",
-                parent_id=parent_id
-            )
+            self.client.send_message(room_id, conflict, parent_id=parent_id)
             return
 
         before = [[shift[1] for shift in day] for day in reader.schedule]
@@ -1023,21 +1110,6 @@ class SkyBotWebEx:
                 schedule[i][1] = email
         return schedule
 
-    def _can_work_shifts(self, email: str) -> bool:
-        """True for operators listed in operators.csv (re-read each time so edits apply
-        immediately) and for admins."""
-        if self.client.is_authorized(email, self.admins):
-            return True
-        try:
-            with open(self.operators_path) as f:
-                for line in f.read().splitlines():
-                    parts = line.split(',')
-                    if len(parts) > 1 and parts[1].strip().lower() == email.strip().lower():
-                        return True
-        except FileNotFoundError:
-            pass
-        return False
-
     def _log_tonight(self):
         """Rewrite tonight's rows in shift_log.csv (one row per shift) from the current state.
         Called whenever tonight's status changes, so the last write before midnight stands.
@@ -1127,12 +1199,21 @@ class SkyBotWebEx:
 
         return target_date, shift_name, SHIFT_NAMES.index(shift_name), space_id
 
-    def _paired_shift(self, date: datetime.date, shift_index: int, email: str):
-        """Name of the partner shift (ES1/ES2, MS1/MS2, GS1/GS2) if `email` already holds it
-        that night, else None. The two shifts of a pair overlap, so nobody may hold both."""
-        partner = shift_index ^ 1
-        if self._schedule_for(date)[partner][1].lower() == email.lower():
-            return SHIFT_NAMES[partner]
+    def _operator_levels(self):
+        return {operator_email(name): level for name, level in read_operators(self.operators_path).items()}
+
+    def _night_pair_conflict(self, date, shift_index, email, levels, subject):
+        """Explain a conflict with the partner shift after one-night changes are applied."""
+        partner_index = shift_index ^ 1
+        partner = SHIFT_NAMES[partner_index]
+        partner_email = self._schedule_for(date)[partner_index][1].lower()
+        shift = SHIFT_NAMES[shift_index]
+        if partner_email == email:
+            return (f"{subject} {partner} on {date}, which overlaps {shift}. "
+                    "Nobody can hold both shifts of a pair.")
+        if levels.get(email) == levels.get(partner_email) == TRAINING:
+            return (f"{partner} on {date} already has an Operator in Training. "
+                    f"Only one Operator in Training can be assigned to the {shift}/{partner} pair.")
         return None
 
     def _assign_shift(self, room_id, parent_id, target_date, shift_name, shift_index,
@@ -1251,16 +1332,13 @@ class SkyBotWebEx:
             return
 
         new_email = parts[3].lower()
-        partner = self._paired_shift(target_date, shift_index, new_email)
-        if partner:
-            self.client.send_message(
-                room_id,
-                f"{new_email} already has {partner} on {target_date}, which overlaps {shift_name}. "
-                f"Nobody can hold both shifts of a pair.",
-                parent_id=parent_id
-            )
+        levels = self._operator_levels()
+        conflict = self._night_pair_conflict(target_date, shift_index, new_email, levels,
+                                             f"{new_email} already has")
+        if conflict:
+            self.client.send_message(room_id, conflict, parent_id=parent_id)
             return
-        if not self._can_work_shifts(new_email):
+        if new_email not in levels and not self.client.is_authorized(new_email, self.admins):
             self.client.send_message(
                 room_id,
                 f"{new_email} is not an operator or admin (see `roster`), so they can't be assigned a shift.",
@@ -1316,7 +1394,9 @@ class SkyBotWebEx:
             )
             return
 
-        if not self._can_work_shifts(person_email):
+        email = person_email.lower()
+        levels = self._operator_levels()
+        if email not in levels and not self.client.is_authorized(email, self.admins):
             self.client.send_message(
                 room_id,
                 "Only operators and admins can claim shifts (see `roster`). Ask an admin to add you to the operator list.",
@@ -1337,19 +1417,14 @@ class SkyBotWebEx:
             )
             return
 
-        partner = self._paired_shift(target_date, shift_index, person_email)
-        if partner:
-            self.client.send_message(
-                room_id,
-                f"You already have {partner} on {target_date}, which overlaps {shift_name}. "
-                f"Nobody can hold both shifts of a pair (ES1/ES2, MS1/MS2, GS1/GS2).",
-                parent_id=parent_id
-            )
+        conflict = self._night_pair_conflict(target_date, shift_index, email, levels, "You already have")
+        if conflict:
+            self.client.send_message(room_id, conflict, parent_id=parent_id)
             return
 
         self._assign_shift(
             room_id, parent_id, target_date, shift_name, shift_index,
-            space_id, '1', person_email.lower(), person_email
+            space_id, '1', email, person_email
         )
 
     def _calculate_observing_hours(self, clear_hours, wc, day: int) -> str:

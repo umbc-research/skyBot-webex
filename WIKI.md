@@ -34,6 +34,7 @@ events_manager.py   — EventsManager: posts event cards to the Events space
 webhook_server.py   — Flask app: receives incoming WebEx webhook POSTs, routes to bot
 WeatherCompiler.py  — Fetches NOAA + ClearOutside data, computes cloud cover forecasts
 ScheduleReader.py   — Reads/writes one weekly schedule file (one per schedule cycle)
+operator_roster.py  — Reads/writes the live operator roster and training levels
 htmlParser.py       — Scrapes NOAA and ClearOutside HTML pages
 list_spaces.py      — Utility: prints all teams/spaces the bot is in (for finding space IDs)
 create_events_space.py — Utility: creates the standalone "Events" space (idempotent)
@@ -230,7 +231,7 @@ Y2lzY29zcGFyazov...,2026-06-29,1,0   ← day 1 (today)
 | `details today` | Same but only tonight |
 | `details extended` | Cloud cover 18:00–10:00 (includes morning hours) |
 | `schedule` / `schedule next` / `schedule YYYY-MM-DD` | Shows the weekly schedule for this cycle, the next cycle, or the cycle containing that date, as a grid of usernames (MS columns only while midnight shifts run), plus one-night changes from `claim`/`trade`/`drop`. Anyone can run it; only this cycle and the next can be shown |
-| `roster` | Lists the usernames of admins and of operators in operators.csv (anyone can run it) |
+| `roster` | Lists the usernames of Admins, Operators, and Operators in Training (anyone can run it) |
 | `sessions` | Lists session status (GO/Cancelled/Pending/None) for today + next 3 days |
 
 All general commands work from any space the bot is in.
@@ -254,6 +255,8 @@ Require the sender's email to be in `ADMINS`. If not authorized, bot replies wit
 | `auto ms` | Midnight shifts follow the handbook calendar (the default); persists to config.csv |
 | `enable ms` / `disable ms` | Force midnight shifts on or off for every night until `auto ms`; persists to config.csv |
 | `schedule [next\|YYYY-MM-DD] DAY SHIFT USERNAME` | Updates the weekly schedule of this cycle (or the next cycle, or the cycle containing that date); e.g. `schedule next mon ES1 broslin1` |
+| `operator add USERNAME training\|trained` | Adds an Operator in Training or an Operator using `USERNAME@umbc.edu` |
+| `operator level USERNAME training\|trained` | Changes an operator's level |
 | `link session YYYY-MM-DD SPACE_ID` | Re-links the bot to an existing session space (recovery if sessions.csv is out of sync) |
 | `event add\|cancel YYYY-MM-DD HH:MM[-HH:MM] <title>` | Adds or cancels an observatory event (open house, tour, etc.) on the Events space |
 
@@ -294,9 +297,14 @@ Behavior:
 
 ### `claim` command detail
 
-Format: `claim YYYY-MM-DD SHIFT` — usable by anyone listed in `data/operators.csv` (matched by email, case-insensitive; the file is re-read on every claim, so no restart is needed after adding someone) and by admins, who need not be in that file. Works from any space the bot is in; the open-shift callout in Shift Trading shows the exact command. `trade` also refuses to assign a shift to anyone who is neither in operators.csv nor an admin.
+Format: `claim YYYY-MM-DD SHIFT` — usable by Operators, Operators in Training, and admins. SkyBot matches roster emails case-insensitively. Works from any space the bot is in. The open-shift callout in Shift Trading shows the exact command. Trades can go to anyone eligible to claim.
 
 Nobody can hold both shifts of a pair on the same night (ES1/ES2, MS1/MS2, GS1/GS2), since the two overlap in time; `claim` and `trade` refuse it, including trades by admins. Shifts from different pairs (for example GS1 and ES2) are allowed. The same rule applies to the repeating weekly `schedule` command, which refuses to put a username on both shifts of a pair on the same weekday.
+
+Each pair can have at most one Operator in Training. Weekly schedule edits check the recurring
+assignments and any upcoming one-night changes they affect. Claims and trades check who's assigned
+on the requested night. Changing someone to `training` requires fixing any conflicting upcoming
+assignments in the current or next cycle first.
 
 Only open shifts ("Operator needed") can be claimed; an assigned shift is refused with a pointer to `trade`. The sender is added to the session space, an announcement is posted there with the updated roster, and the sender gets a confirmation.
 
@@ -361,8 +369,8 @@ Format: `schedule [next|YYYY-MM-DD] DAY SHIFT USERNAME` (admins only)
 - Cycle (optional): leave it out for this cycle, `next` for the next cycle, or any date inside a cycle. Only this cycle and the next one can be edited, so schedules can be prepared before a cycle starts.
 - DAY: mon/tue/wed/thu/fri/sat/sun (or full name)
 - SHIFT: ES1/ES2/MS1/MS2/GS1/GS2
-- USERNAME: UMBC username from operators.csv (not email — the short username like `broslin1`)
-- A username can't hold both shifts of a pair on the same weekday in that cycle.
+- USERNAME is the short username from `roster`, such as `broslin1`.
+- Each pair on the same weekday can have at most one Operator in Training, and each person can hold only one shift in the pair.
 
 Edits are saved immediately to that cycle's file in `data/schedules/` (named by the cycle's first night) and take effect for any session space created afterwards. Anyone can view with `schedule`, `schedule next`, or `schedule YYYY-MM-DD`.
 
@@ -437,10 +445,14 @@ username2,email2@umbc.edu
 
 If a shift is unassigned, the line is `1,1`. Read when the bot first needs that cycle; rewritten by the `schedule` command. The old `data/schedule.csv` is only the one-time seed for the current cycle.
 
-### `operators.csv`
-Maps UMBC usernames to emails. One row per operator: `username,email@umbc.edu`.
+### `data/operator_roster.csv`
 
-Used by `ScheduleReader.readOperatorFile()` when the `schedule` command runs, to validate that a username exists.
+SkyBot creates this git-ignored file on its first startup with the existing entries
+in `data/operators.csv`. The seed needs one UMBC username per row. Both files accept
+an optional level (`training` or `trained`), with `trained` as the default.
+SkyBot derives each email as `username@umbc.edu` and ignores email columns in older
+files. The live roster is saved as `username,level`. Changes made through `operator add` and `operator level`
+are saved immediately and survive restarts. Use `roster` to view the usernames by level.
 
 ### `config.csv`
 See [Section 8](#8-configuration--environment).
@@ -469,7 +481,6 @@ Key methods:
 - `readScheduleFile()` — Loads the schedule file into `self.schedule[day][shift]` = `[username, email]`.
 - `getSchedule(weekday)` — Returns the 6-shift list for a given weekday (0=Monday).
 - `changeSchedule(command)` — Parses a `skybot schedule ...` string, validates, rewrites the schedule file.
-- `readOperatorFile()` — Loads `operators.csv` into `self.operators` dict. Called lazily on first `changeSchedule`.
 
 - `hasAssignments()` — True if anyone is scheduled; `writeBlank()` — writes a file with every shift open.
 

@@ -54,8 +54,8 @@ WeatherCompiler.py
   sunsetTime().
 
 ScheduleReader.py
-  Reads one schedule file (and data/operators.csv) to get operator assignments for a
-  given day of the week, and rewrites it when an admin edits the schedule. Takes the file
+  Reads one schedule file to get operator assignments for a given day of the week and
+  reads the live operator roster when an admin edits the schedule. Takes the file
   paths as arguments.
 
 htmlParser.py
@@ -75,8 +75,14 @@ data/schedule.csv
   current cycle's file; after that the bot no longer reads or writes it.
 
 data/operators.csv
-  List of all known operators. Format: username,email@umbc.edu
-  Used for @mention lookups.
+  Seed for the live operator roster on the first startup. List one UMBC username per
+  row. An optional second column sets the level, which defaults to trained.
+
+data/operator_roster.csv   (created by the bot; not in git)
+  Live roster maintained by the admin commands operator add and operator level.
+  Each row contains a username and level (training or trained). SkyBot derives email
+  addresses as username@umbc.edu. Shift assignments allow at most one Operator in
+  Training per pair (ES1/ES2, MS1/MS2, GS1/GS2).
 
 data/sessions.csv
   Bot's persistent memory of active sessions. One row per day (4 days total):

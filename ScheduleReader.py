@@ -1,3 +1,4 @@
+from operator_roster import operator_email, read_operators
 
 class ScheduleReader:
 
@@ -6,7 +7,6 @@ class ScheduleReader:
     def __init__(self, schedule_path="schedule.csv", operators_path="operators.csv"):
         self.schedule_path = schedule_path
         self.operators_path = operators_path
-        self.operators = {'':0}
         self.schedule = [[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],
                          [[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],
                          [[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]]]
@@ -14,9 +14,6 @@ class ScheduleReader:
 
     def changeSchedule(self,command):
         words = command.split()
-        if(len(self.operators) == 1):
-            self.readOperatorFile()
-
         if((len(words)) != 5):
             return("Command not formatted properly (ex: skybot schedule mon ES1 broslin1)")
 
@@ -58,10 +55,10 @@ class ScheduleReader:
         if shift == 10:
             return ("Shift inputted incorrectly, please input correctly (ex:ES1)")
         
-        if words[4] in self.operators:
-            opId = self.operators[words[4]]
-        else:
+        words[4] = words[4].lower()
+        if words[4] not in read_operators(self.operators_path):
             return ("Operator UMBC ID does not exist")
+        opId = operator_email(words[4])
 
         oldFile = open(self.schedule_path,'r')
         oldSched = oldFile.readlines()
@@ -84,18 +81,6 @@ class ScheduleReader:
         
 
 
-    def readOperatorFile(self):
-        #operators.csv and turns all UMBC usernames into a dict with corresponding ID
-        idFile = open(self.operators_path, 'r')
-        lines = idFile.read().splitlines()
-        index = 0
-        while(index < len(lines)):
-            operator = lines[index].split(',')
-            self.operators[operator[0]] = operator[1]
-            index += 1
-        idFile.close()
-
-    
     def readScheduleFile(self):
         file = open(self.schedule_path,'r')
         lines = file.read().splitlines()

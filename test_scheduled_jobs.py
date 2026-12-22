@@ -7,6 +7,7 @@ import datetime as real_dt
 import os
 import tempfile
 import types
+from unittest.mock import patch
 
 import webex_main
 from webex_main import SkyBotWebEx
@@ -110,6 +111,7 @@ def make_bot(today, clear):
     bot.shift_calling_space_id = "OBS_SESS"
     bot.shift_trading_space_id = None
     bot.overrides_path = os.path.join(tempfile.mkdtemp(), "shift_overrides.csv")
+    bot.operators_path = os.path.join(tempfile.mkdtemp(), "operators.csv")
     bot.shift_overrides = {}
     bot.shift_log_path = os.path.join(tempfile.mkdtemp(), "shift_log.csv")
     bot.changes_path = os.path.join(tempfile.mkdtemp(), "shift_changes.csv")
@@ -637,7 +639,8 @@ def test_roster_command():
     bot.handle_message("R", "roster", "anyone@umbc.edu")
     text = bot.client.sent[-1][1]
     assert "**Admins** (2)\namy, zed" in text, text
-    assert "**Operators on the roster** (2)\nbroslin1, solson1" in text, text
+    assert "**Operators** (2)\nbroslin1, solson1" in text, text
+    assert "**Operators in Training** (0)\nnone" in text, text
     assert "@" not in text, "usernames only, no emails"
 
     bot.admins = []
@@ -987,6 +990,87 @@ def _cycle_bot(tmp, today=WED):
     return bot
 
 
+def test_operator_commands_and_training_pairs():
+    with tempfile.TemporaryDirectory() as tmp:
+        bot = _cycle_bot(tmp)
+        with open(bot.operators_path, "w") as f:
+            f.write("legacy\n")
+        bot.state.set_session_for_day(1, parent_id="SPACE1")
+        bot.state.set_session_for_day(2, parent_id="SPACE2")
+
+        def run(command, sender="mod@umbc.edu"):
+            bot.handle_message("R", command, sender)
+            return bot.client.sent[-1][1]
+
+        assert "permission" in run("operator add a training", "legacy@umbc.edu")
+        assert "permission" in run("operator level legacy training", "legacy@umbc.edu")
+        assert "training|trained" in run("operator add a unknown")
+        assert "valid UMBC username" in run("operator add a@umbc.edu training")
+        assert "not on the roster" in run("operator level a training")
+
+        # Load the operator list through an existing cycle before adding anyone.
+        assert "successfully" in run("schedule wed ES1 legacy")
+        assert "Operator in Training" in run("operator add A TRAINING")
+        assert "Operator in Training" in run("operator add b training")
+        assert "is now an Operator." in run("operator add c trained")
+        assert "already on the roster" in run("operator add a trained")
+        roster = run("roster", "student@umbc.edu")
+        assert "**Operators** (2)\nc, legacy" in roster
+        assert "**Operators in Training** (2)\na, b" in roster and "@" not in roster
+
+        # A cycle's weekly assignments reject two trainees and accept a trained partner.
+        assert "successfully" in run("schedule next mon ES1 a")
+        assert "Only one Operator in Training" in run("schedule next mon ES2 b")
+        assert "successfully" in run("schedule next mon ES2 c")
+        assert "2026-07-20" in run("operator level c training")
+
+        # An override can create a conflict with a proposed weekly edit or level change.
+        run("claim 2026-07-08 ES2", "a@umbc.edu")
+        assert bot._schedule_for(WED)[1][1] == "a@umbc.edu"
+        assert "2026-07-08" in run("operator level legacy training")
+        assert "2026-07-08" in run("schedule wed ES1 b")
+        assert "Only one Operator in Training" in run("trade 2026-07-08 ES1 b@umbc.edu")
+        assert "successfully" in run("schedule thu GS1 a")
+        assert "Only one Operator in Training" in run("claim 2026-07-09 GS2", "b@umbc.edu")
+        run("claim 2026-07-09 ES1", "b@umbc.edu")  # A different pair is allowed
+        assert bot._schedule_for(THU)[0][1] == "b@umbc.edu"
+        assert bot._schedule_for(WED)[0][1] == "legacy@umbc.edu"
+        assert bot._schedule_for(THU)[5][1] == "1"
+
+        # A one-night drop opens the partner slot even if the weekly holder is a trainee.
+        run("drop 2026-07-09 GS1", "a@umbc.edu")
+        run("claim 2026-07-09 GS2", "b@umbc.edu")
+        assert bot._schedule_for(THU)[5][1] == "b@umbc.edu"
+
+        assert "is now an Operator." in run("operator level b trained")
+        assert "successfully" in run("schedule next mon ES2 b")
+        assert "2026-07-20" in run("operator level b training")
+        bot = _cycle_bot(tmp)
+        roster = run("roster", "student@umbc.edu")
+        assert "**Operators** (3)\nb, c, legacy" in roster
+        assert "**Operators in Training** (1)\na" in roster
+        with open(bot.operators_path) as f:
+            assert f.read().splitlines() == ["a,training", "b,trained", "c,trained", "legacy,trained"]
+
+
+def test_operator_roster_seeds_on_first_startup():
+    with tempfile.TemporaryDirectory() as tmp:
+        data = os.path.join(tmp, "data")
+        os.mkdir(data)
+        seed = os.path.join(data, "operators.csv")
+        with open(seed, "w") as f:
+            f.write("legacy,unused@example.org,training\ncurrent\n")
+        FakeDate._today = WED
+        with patch.object(webex_main, "WEBEX_DIR", tmp), patch.object(webex_main, "WebExClient") as client:
+            client.return_value = FakeClient()
+            bot = SkyBotWebEx()
+            expected = {"current@umbc.edu": "trained", "legacy@umbc.edu": "training"}
+            assert bot._operator_levels() == expected
+            with open(seed, "a") as f:
+                f.write("other,other@umbc.edu\n")
+            assert SkyBotWebEx()._operator_levels() == expected
+
+
 def test_cycle_calendar():
     import shifts
 
@@ -1191,6 +1275,8 @@ if __name__ == "__main__":
     test_help_messages()
     test_leave_space_command()
     test_roster_command()
+    test_operator_commands_and_training_pairs()
+    test_operator_roster_seeds_on_first_startup()
     test_cycle_calendar()
     test_schedules_are_per_cycle()
     test_schedule_ending_reminder()
