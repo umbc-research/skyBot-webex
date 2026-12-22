@@ -344,14 +344,18 @@ class SkyBotWebEx:
 
         try:
             wiki_excerpts = find_excerpts(Path(PAGES_ROOT), prompt)
-            answer = self.ai_gateway.ask(prompt, guardrails, self._obs_ai_reference(room_id), wiki_excerpts)
+            answer, counts = self.ai_gateway.ask(prompt, guardrails, self._obs_ai_reference(room_id), wiki_excerpts)
         except GatewayError as error:
             self.client.send_message(room_id, str(error), parent_id=parent_id)
             return
         encoded = answer.encode("utf-8")
         if len(encoded) > 6000:
             answer = encoded[:6000].decode("utf-8", errors="ignore").rstrip() + "\n\n[Response shortened]"
-        self.client.send_message(room_id, answer, parent_id=parent_id)
+        usage = "Token usage unavailable."
+        if counts is not None:
+            input_tokens, output_tokens, total_tokens = counts
+            usage = f"Tokens — {input_tokens:,} input · {output_tokens:,} output · {total_tokens:,} total"
+        self.client.send_message(room_id, f"{answer}\n\n{usage}", parent_id=parent_id)
 
     @_with_session_lock
     def _obs_ai_reference(self, room_id):

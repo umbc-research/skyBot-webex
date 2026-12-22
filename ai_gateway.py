@@ -98,4 +98,15 @@ class AIGateway:
             raise GatewayError("The AI gateway returned an invalid answer.") from None
         if not isinstance(answer, str) or not answer.strip():
             raise GatewayError("The AI gateway returned no text.")
-        return self._redact(answer.strip())
+
+        counts = None
+        usage = result.get("usage")
+        if isinstance(usage, dict):
+            input_tokens = usage.get("prompt_tokens")
+            output_tokens = usage.get("completion_tokens")
+            if all(type(count) is int and count >= 0 for count in (input_tokens, output_tokens)):
+                total_tokens = usage.get("total_tokens")
+                if type(total_tokens) is not int or total_tokens < 0:
+                    total_tokens = input_tokens + output_tokens
+                counts = (input_tokens, output_tokens, total_tokens)
+        return self._redact(answer.strip()), counts

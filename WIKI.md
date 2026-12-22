@@ -247,6 +247,10 @@ that space can use the command. Each question includes the current session statu
 shift assignments for tonight and the next two nights (usernames only), and SkyBot's
 command help.
 
+Each answer ends with the input, output, and total tokens when the gateway provides
+usage data. Input includes the question, instructions, and reference text sent to the
+model. If the gateway leaves out the total, SkyBot adds the input and output counts.
+
 SkyBot searches regular `.txt` DokuWiki pages in `/var/www/html/data/pages/` and
 includes relevant excerpts with their page IDs. Include a page ID in double brackets,
 such as `[[observing:setup]]`, to search that page specifically. The SkyBot service account

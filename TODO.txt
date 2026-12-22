@@ -8,7 +8,8 @@ PROGRESS UPDATE - 2026-12-22
   - Unrecognized commands get a short reply pointing to help.
   - Obs AI can send questions to the UMBC LiteLLM gateway from one configured
     WebEx space. The operator supplies the gateway key and genai/guardrails.md.
-    Questions use current SkyBot reference data and DokuWiki page excerpts.
+    Questions use current SkyBot reference data and DokuWiki page excerpts. Each
+    answer reports the gateway's token usage when available.
 
 PROGRESS UPDATE - 2026-12-17
 ----------------------------

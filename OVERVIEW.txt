@@ -14,6 +14,7 @@ ai_gateway.py
   from the configured Obs AI space and reads genai/guardrails.md for each request.
   Model requests include session statuses, assignments by username, command help,
   and relevant wiki excerpts. SkyBot removes credential values from the text.
+  Answers include the gateway's input, output, and total token counts when available.
 
 wiki_pages.py
   Looks up DokuWiki page IDs and searches page text in /var/www/html/data/pages/.

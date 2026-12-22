@@ -582,7 +582,10 @@ def test_obs_ai_space_and_guardrails():
     }
     response = types.SimpleNamespace(status_code=200)
     answer = "Example answer"
-    response.json = lambda: {"choices": [{"message": {"content": answer}}]}
+    response.json = lambda: {
+        "choices": [{"message": {"content": answer}}],
+        "usage": {"prompt_tokens": 1250, "completion_tokens": 75, "total_tokens": 1325},
+    }
     models = types.SimpleNamespace(status_code=200, json=lambda: {"data": [{"id": "gateway-model"}]})
 
     with tempfile.TemporaryDirectory() as tmp, patch.object(webex_main, "WEBEX_DIR", tmp), \
@@ -627,7 +630,9 @@ def test_obs_ai_space_and_guardrails():
                 obs_uuid, "SkyBot ASK Private question\n\n  line two fake-webex-token",
                 "student@umbc.edu", "PARENT"
             )
-        send.assert_called_once_with(obs_uuid, answer, parent_id="PARENT")
+        send.assert_called_once_with(
+            obs_uuid, f"{answer}\n\nTokens — 1,250 input · 75 output · 1,325 total", parent_id="PARENT"
+        )
         assert "Private question" not in out.getvalue()
         assert http.call_args_list[0].args == ("GET", "https://gateway.example.edu/v1/models")
         method, url = http.call_args.args
@@ -659,12 +664,14 @@ def test_obs_ai_space_and_guardrails():
             bot.handle_message(obs_uuid, "ask blocked", "student@umbc.edu")
         assert http.call_count == 2
         answer = "fake-credential fake-webex-token Authorization: Bearer fake-upstream-token " + "é" * 4000
+        response.json = lambda: {"choices": [{"message": {"content": answer}}]}
         bot.handle_message(obs_uuid, "ask another question", "student@umbc.edu")
         assert http.call_count == 3  # The permitted model is cached.
         assert "Use bullets." in http.call_args.kwargs["json"]["messages"][0]["content"]
         reply = bot.client.sent[-1][1]
         assert "fake-credential" not in reply and "fake-webex-token" not in reply
         assert "fake-upstream-token" not in reply and "[redacted]" in reply and len(reply.encode()) < 7000
+        assert reply.endswith("[Response shortened]\n\nToken usage unavailable.")
 
         bot.handle_message("OTHER_SPACE", "help", "student@umbc.edu")
         assert "`ask QUESTION`" not in bot.client.sent[-1][1]
@@ -694,6 +701,13 @@ def test_obs_ai_gateway_failures():
         else:
             raise AssertionError("A gateway error must be reported safely")
         assert http.call_args.args == ("POST", "https://gateway.example.edu/v1/chat/completions")
+
+    response = types.SimpleNamespace(status_code=200, json=lambda: {
+        "choices": [{"message": {"content": "Answer"}}],
+        "usage": {"prompt_tokens": 300, "completion_tokens": 20},
+    })
+    with patch("ai_gateway.requests.request", return_value=response):
+        assert gateway.ask("Question", "Guardrails", "Reference") == ("Answer", (300, 20, 320))
 
 
 def test_obs_ai_dokuwiki_page_search():
