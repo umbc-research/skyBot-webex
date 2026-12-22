@@ -1,4 +1,4 @@
-from operator_roster import operator_email, read_operators
+from rosters import operator_email, read_operators
 
 class ScheduleReader:
 

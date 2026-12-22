@@ -15,6 +15,7 @@ data/shift_log.csv
 data/shift_changes.csv
 data/config.csv
 data/operator_roster.csv
+data/admins.csv
 data/schedules/
 
 # Logs

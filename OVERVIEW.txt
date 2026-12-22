@@ -14,7 +14,8 @@ WEBHOOK SERVER
 webhook_server.py
   Flask app that receives incoming HTTP POST requests from WebEx.
   When a message is sent in a space where the bot is @mentioned, WebEx calls
-  the /webhook endpoint here. The request is forwarded to webex_main.py for handling.
+  the /webhook endpoint here. The server verifies the signature and uses the sender and
+  space from the message fetched from WebEx before dispatching the command.
   Required because WebEx bots use webhooks (not persistent WebSocket connections).
 
 
@@ -84,6 +85,10 @@ data/operator_roster.csv   (created by the bot; not in git)
   addresses as username@umbc.edu. Shift assignments allow at most one Operator in
   Training per pair (ES1/ES2, MS1/MS2, GS1/GS2).
 
+data/admins.csv   (created on the first admin change; not in git)
+  One email per delegated admin. The Director (proutyr1@umbc.edu) can change this
+  list from WebEx and always has admin access.
+
 data/sessions.csv
   Bot's persistent memory of active sessions. One row per day (4 days total):
   space_id,date,is_clear,is_cancelled
@@ -105,7 +110,7 @@ CONFIGURATION
     WEBEX_SHIFT_CALLING_SPACE_ID - "Shift Calling" space for daily check announcements
     WEBEX_SHIFT_TRADING_SPACE_ID - Space for shift rosters and trading
     WEBHOOK_URL                  - Public HTTPS URL WebEx sends events to
-    ADMINS                       - Emails allowed to use admin commands
+    ADMINS                       - Initial admin emails until the Director saves a change
     SCHEDULE_COORDINATOR_EMAIL   - Pinged on session uncancel
 
 .env.example

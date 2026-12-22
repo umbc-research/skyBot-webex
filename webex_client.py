@@ -196,7 +196,8 @@ class WebExClient:
 
     # === Webhook Operations ===
 
-    def create_webhook(self, name: str, target_url: str, resource: str = "messages", event: str = "created") -> str:
+    def create_webhook(self, name: str, target_url: str, resource: str = "messages", event: str = "created",
+                       secret: Optional[str] = None) -> str:
         """
         Create a webhook for receiving events.
 
@@ -205,6 +206,7 @@ class WebExClient:
             target_url: HTTPS URL to receive events
             resource: Resource type (messages, memberships, etc.)
             event: Event type (created, deleted, etc.)
+            secret: Secret WebEx uses to sign deliveries
 
         Returns:
             Webhook ID
@@ -213,7 +215,8 @@ class WebExClient:
             name=name,
             targetUrl=target_url,
             resource=resource,
-            event=event
+            event=event,
+            secret=secret
         )
         return webhook.id
 

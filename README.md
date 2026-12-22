@@ -9,6 +9,11 @@ file-by-file overview is in [OVERVIEW.txt](OVERVIEW.txt).
 
 Admins can send `@skyBot leave space` inside an old group space to remove SkyBot from it.
 
+The Director (`proutyr1`) can grant or revoke admin access with
+`@skyBot admin add username` or `@skyBot admin remove username`. The first change
+saves the admin list from `.env` with that change applied. Later changes persist
+in `data/admins.csv` and take effect immediately.
+
 Admins can add someone with `@skyBot operator add username training` and update
 their level with `@skyBot operator level username trained`. SkyBot uses `username@umbc.edu`
 as the email address. The `roster` command lists
@@ -27,7 +32,7 @@ python webex_main.py
 
 The bot receives messages through a WebEx webhook, so `WEBHOOK_URL` must be a public HTTPS URL
 that forwards `/webhook` to the bot's port (`FLASK_PORT`, default 8080). On startup the bot
-registers that webhook itself.
+registers the webhook and configures WebEx to sign deliveries.
 
 ## Running as a service
 

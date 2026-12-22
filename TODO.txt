@@ -1,6 +1,11 @@
 SkyBot WebEx - TODO
 ===================
 
+PROGRESS UPDATE - 2026-12-22
+----------------------------
+  - The Director (proutyr1) can add and remove admins in WebEx. Changes persist
+    in data/admins.csv. SkyBot registers a signed webhook on startup.
+
 PROGRESS UPDATE - 2026-12-17
 ----------------------------
   - Running on obs-web.rs.umbc.edu behind Apache (/webhook proxied to the bot).

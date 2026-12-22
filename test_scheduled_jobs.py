@@ -4,6 +4,8 @@ Run: python test_scheduled_jobs.py
 """
 
 import datetime as real_dt
+import hmac
+import json
 import os
 import tempfile
 import types
@@ -548,7 +550,8 @@ def test_help_messages():
         assert cmd in general, cmd
     assert all(cmd not in general for cmd in ("check sessions", "link session", "leave space"))
     assert "https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md" in admins, "wiki link"
-    for cmd in ("`check sessions`", "`cancel`", "`schedule ", "`auto ms`", "`enable ms`", "`event add", "`link session", "`leave space`"):
+    for cmd in ("`check sessions`", "`cancel`", "`schedule ", "`auto ms`", "`enable ms`", "`event add", "`link session", "`leave space`",
+                "`admin add username`", "`admin remove username`"):
         assert cmd in admins, cmd
     assert all(len(t.encode()) < 7000 for t in (general, admins)), "must fit in one WebEx message"
 
@@ -809,7 +812,8 @@ def test_webhook_routes_messages_to_the_bot():
     import webhook_server
 
     handled = []
-    message = types.SimpleNamespace(text="skyBot ping", parentId="PARENT")
+    message = types.SimpleNamespace(text="skyBot ping", parentId="PARENT", roomId="ROOM",
+                                    personEmail="a@umbc.edu", personId="USER")
     client = types.SimpleNamespace(
         is_from_bot=lambda person_id: person_id == "BOT",
         get_message=lambda message_id: message if message_id == "MSG1" else None,
@@ -824,23 +828,34 @@ def test_webhook_routes_messages_to_the_bot():
         def start(self):
             self.target(**self.kwargs)
 
-    real_thread, real_bot = webhook_server.threading.Thread, webhook_server._bot
-    webhook_server.threading.Thread = SyncThread
-    webhook_server.set_bot(bot)
-    try:
+    with patch.object(webhook_server.threading, "Thread", SyncThread), \
+            patch.object(webhook_server, "_bot"), patch.object(webhook_server, "_webhook_secret"):
+        secret = "test-signing-secret"
+        webhook_server.set_bot(bot, secret)
         http = webhook_server.app.test_client()
-        r = http.post("/webhook", json=event(id="MSG1", roomId="ROOM", personId="USER", personEmail="a@umbc.edu"))
+
+        def post(payload):
+            body = json.dumps(payload).encode()
+            signature = hmac.new(secret.encode(), body, 'sha1').hexdigest()
+            return http.post("/webhook", data=body, content_type="application/json",
+                             headers={"X-Spark-Signature": signature})
+
+        payload = event(id="MSG1", roomId="OTHER", personId="USER", personEmail="proutyr1@umbc.edu")
+        assert http.post("/webhook", json=payload).status_code == 401
+        assert http.post("/webhook", json=payload, headers={"X-Spark-Signature": "0" * 40}).status_code == 401
+        assert handled == []
+
+        r = post(payload)
         assert r.status_code == 200 and r.get_json()["status"] == "ok"
         assert handled == [dict(room_id="ROOM", message_text="skyBot ping", person_email="a@umbc.edu", parent_id="PARENT")]
 
         # The bot's own messages and non-message events are ignored
-        http.post("/webhook", json=event(id="MSG1", roomId="ROOM", personId="BOT", personEmail="bot@umbc.edu"))
-        http.post("/webhook", json={"resource": "rooms", "event": "created", "data": {}})
+        post(event(id="MSG1", personId="BOT"))
+        message.personId = "BOT"
+        post(event(id="MSG1"))
+        post({"resource": "rooms", "event": "created", "data": {}})
         assert len(handled) == 1
         assert http.get("/health").get_json()["bot_connected"] is True
-    finally:
-        webhook_server.threading.Thread = real_thread
-        webhook_server._bot = real_bot
 
 
 def test_events_commands_and_timesheets_reminder():
@@ -1071,6 +1086,47 @@ def test_operator_roster_seeds_on_first_startup():
             assert SkyBotWebEx()._operator_levels() == expected
 
 
+def test_director_manages_admins():
+    FakeDate._today = WED
+    with tempfile.TemporaryDirectory() as tmp, patch.object(webex_main, "WEBEX_DIR", tmp), \
+            patch.object(webex_main, "WebExClient") as client, \
+            patch.dict(os.environ, {"ADMINS": "Legacy@umbc.edu, guest@example.org"}):
+        os.mkdir(os.path.join(tmp, "data"))
+        client.side_effect = lambda **kwargs: FakeClient()
+        bot = SkyBotWebEx()
+        assert bot.admins == ["guest@example.org", "legacy@umbc.edu", "proutyr1@umbc.edu"]
+
+        def run(command, sender="ProutyR1@UMBC.EDU"):
+            bot.handle_message("R", command, sender)
+            return bot.client.sent[-1][1]
+
+        assert "Only the Director" in run("admin add new", "legacy@umbc.edu")
+        assert "Only the Director" in run("admin remove legacy", "proutyr1@example.org")
+        assert "Only the Director" in run("admin add student", "student@umbc.edu")
+        assert "Use `admin add USERNAME`" in run("admin add")
+        assert "valid UMBC username" in run("admin add new@example.org")
+        assert "always has admin access" in run("admin remove proutyr1")
+        assert not os.path.exists(bot.admins_path)
+
+        assert "now an admin" in run("admin add NEW")
+        assert "already an admin" in run("admin add new")
+        assert "Operator in Training" in run("operator add helper training", "new@umbc.edu")
+        assert "Only the Director" in run("admin remove legacy", "new@umbc.edu")
+        roster = run("roster", "student@umbc.edu")
+        assert "**Admins** (4)\nguest, legacy, new, proutyr1" in roster and "@" not in roster
+        assert "Removed admin access" in run("admin remove legacy")
+        assert "Removed admin access" in run("admin remove guest@example.org")
+
+        bot = SkyBotWebEx()
+        assert bot.admins == ["new@umbc.edu", "proutyr1@umbc.edu"]
+        assert "permission" in run("operator add blocked training", "legacy@umbc.edu")
+        assert "Removed admin access" in run("admin remove new")
+        assert "is not an admin" in run("admin remove new")
+        assert "permission" in run("operator add blocked training", "new@umbc.edu")
+        assert SkyBotWebEx().admins == ["proutyr1@umbc.edu"]
+        assert "is now an Operator." in run("operator level helper trained")
+
+
 def test_cycle_calendar():
     import shifts
 
@@ -1277,6 +1333,7 @@ if __name__ == "__main__":
     test_roster_command()
     test_operator_commands_and_training_pairs()
     test_operator_roster_seeds_on_first_startup()
+    test_director_manages_admins()
     test_cycle_calendar()
     test_schedules_are_per_cycle()
     test_schedule_ending_reminder()

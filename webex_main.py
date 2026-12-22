@@ -8,6 +8,7 @@ import os
 import sys
 import csv
 import re
+import secrets
 import shutil
 import socket
 import datetime
@@ -20,7 +21,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from webex_client import WebExClient, normalize_room_id
-from operator_roster import TRAINED, TRAINING, operator_email, read_operators, save_operators
+from rosters import TRAINED, TRAINING, operator_email, read_operators, save_roster
 from session_manager import SessionManager, SessionStateManager
 from events_manager import EventsManager
 from webhook_server import app, set_bot
@@ -40,6 +41,8 @@ dotenv.load_dotenv(os.path.join(WEBEX_DIR, '.env'))
 TIMESHEETS_ANCHOR = datetime.date(2026, 8, 24)
 TIMESHEETS_TITLE = "TIMESHEETS DUE"
 SESSION_LOCK = Lock()
+DIRECTOR_EMAIL = "proutyr1@umbc.edu"
+UMBC_USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
 SHIFT_NAMES = ['ES1', 'ES2', 'MS1', 'MS2', 'GS1', 'GS2']
 SHIFT_LOG_HEADER = ['date', 'shift', 'operator', 'weather_call', 'outcome', 'missed']
 SHIFT_CHANGE_HEADER = ['time', 'when', 'shift', 'action', 'old_operator', 'new_operator', 'by']
@@ -79,7 +82,7 @@ class SkyBotWebEx:
         self.operators_path = os.path.join(WEBEX_DIR, "data/operator_roster.csv")
         if not os.path.exists(self.operators_path):
             seed = os.path.join(WEBEX_DIR, "data/operators.csv")
-            save_operators(self.operators_path, read_operators(seed))
+            save_roster(self.operators_path, read_operators(seed).items())
         self.shift_log_path = os.path.join(WEBEX_DIR, "data/shift_log.csv")
         self.changes_path = os.path.join(WEBEX_DIR, "data/shift_changes.csv")
         self._load_overrides()
@@ -95,6 +98,7 @@ class SkyBotWebEx:
 
         # Configuration
         self.ms_mode = 'auto'  # 'auto' follows the handbook calendar (shifts.py); 'on'/'off' are manual overrides
+        self.admins_path = os.path.join(WEBEX_DIR, "data/admins.csv")
         self.admins = self._load_admins()
         self.permanent_space_members = self._load_permanent_space_members()
         self.shift_calling_space_id = normalize_room_id(os.getenv("WEBEX_SHIFT_CALLING_SPACE_ID"))
@@ -113,9 +117,14 @@ class SkyBotWebEx:
         print("SkyBot WebEx initialized")
 
     def _load_admins(self) -> list:
-        """Load list of admin emails."""
-        admins_str = os.getenv("ADMINS", "")
-        return [e.strip() for e in admins_str.split(",") if e.strip()]
+        """Use the saved admin list once the Director has made a change."""
+        try:
+            with open(self.admins_path) as f:
+                entries = list(f)
+        except FileNotFoundError:
+            entries = os.getenv("ADMINS", "").split(",")
+        admins = {email.strip().lower() for email in entries if email.strip()}
+        return sorted(admins | {DIRECTOR_EMAIL})
 
     def _load_permanent_space_members(self) -> list:
         """Load list of emails always added to new session spaces."""
@@ -235,6 +244,9 @@ class SkyBotWebEx:
         elif cmd == 'drop' or cmd.startswith('drop '):
             self._cmd_drop_shift(room_id, cmd, person_email, parent_id)
 
+        elif cmd == 'admin' or cmd.startswith('admin '):
+            self._cmd_admin(room_id, cmd, person_email, parent_id)
+
         # Admin-only commands
         elif cmd == 'operator' or cmd.startswith('operator '):
             if self._check_admin(person_email, room_id, parent_id):
@@ -304,7 +316,9 @@ class SkyBotWebEx:
         if admins:
             help_md = (
                 "**skyBot - Admin commands**\n"
-                "These only work for admins. Dates are YYYY-MM-DD.\n\n"
+                "Dates are YYYY-MM-DD.\n\n"
+                "**Director only**\n"
+                "- `admin add username` / `admin remove username` - Grant or revoke admin access\n\n"
                 "**Sessions**\n"
                 "- `check sessions` - Run the weather check now for tonight and the next two nights\n"
                 "- `create session YYYY-MM-DD` - Make a session space by hand (today through two days out)\n"
@@ -400,6 +414,48 @@ class SkyBotWebEx:
         self.client.send_message(room_id, msg, markdown=msg, parent_id=parent_id)
 
     @_with_session_lock
+    def _cmd_admin(self, room_id: str, cmd: str, person_email: str, parent_id: str = None):
+        """Grant or revoke admin access for the Director."""
+        if person_email.lower() != DIRECTOR_EMAIL:
+            self.client.send_message(room_id, "Only the Director can change admin access.", parent_id=parent_id)
+            return
+
+        args = cmd.split()
+        if len(args) != 3 or args[1] not in ('add', 'remove'):
+            self.client.send_message(room_id, "Use `admin add USERNAME` or `admin remove USERNAME`.",
+                                     parent_id=parent_id)
+            return
+
+        action, target = args[1:]
+        if UMBC_USERNAME.fullmatch(target):
+            email = operator_email(target)
+        elif action == 'remove' and target in self.admins:
+            email = target  # Allow removal of legacy entries by their exact address.
+        else:
+            self.client.send_message(room_id, "Enter a valid UMBC username.", parent_id=parent_id)
+            return
+
+        username = email.split('@', 1)[0]
+        admins = set(self.admins)
+        if email == DIRECTOR_EMAIL:
+            reply = "The Director always has admin access."
+        elif action == 'add' and email in admins:
+            reply = f"{username} is already an admin."
+        elif action == 'remove' and email not in admins:
+            reply = f"{username} is not an admin."
+        else:
+            if action == 'add':
+                admins.add(email)
+                reply = f"{username} is now an admin."
+            else:
+                admins.remove(email)
+                reply = f"Removed admin access for {username}."
+            save_roster(self.admins_path, ((address,) for address in admins - {DIRECTOR_EMAIL}))
+            self.admins = sorted(admins)
+
+        self.client.send_message(room_id, reply, parent_id=parent_id)
+
+    @_with_session_lock
     def _cmd_operator(self, room_id: str, cmd: str, parent_id: str = None):
         """Add a roster entry or change an existing operator's level."""
         args = cmd.split()
@@ -416,7 +472,7 @@ class SkyBotWebEx:
         roster = read_operators(self.operators_path)
         previous = roster.get(username)
         if adding:
-            if username in ('0', '1') or not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", username):
+            if username in ('0', '1') or not UMBC_USERNAME.fullmatch(username):
                 self.client.send_message(room_id, "Enter a valid UMBC username.", parent_id=parent_id)
                 return
             if previous:
@@ -438,7 +494,7 @@ class SkyBotWebEx:
                 return
 
         roster[username] = level
-        save_operators(self.operators_path, roster)
+        save_roster(self.operators_path, roster.items())
         role = "an Operator in Training" if level == TRAINING else "an Operator"
         self.client.send_message(room_id, f"{username} is now {role}.", parent_id=parent_id)
 
@@ -1508,11 +1564,10 @@ def main():
     # Initialize bot
     bot = SkyBotWebEx()
 
-    # Register bot with webhook server
-    set_bot(bot)
-
     # Register webhook with WebEx
     webhook_url = os.getenv('WEBHOOK_URL')
+    webhook_secret = secrets.token_hex(24) if webhook_url else None
+    set_bot(bot, webhook_secret)
     if webhook_url:
         print("Registering webhook with WebEx...")
         bot.client.delete_all_webhooks()
@@ -1520,7 +1575,8 @@ def main():
             name='SkyBot Message Handler',
             target_url=webhook_url,
             resource='messages',
-            event='created'
+            event='created',
+            secret=webhook_secret
         )
         print(f"Webhook registered: {webhook_url} (ID: {webhook_id})")
     else:

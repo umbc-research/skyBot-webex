@@ -1,4 +1,4 @@
-"""Read and save the operator roster, including the training level."""
+"""Read the operator roster and save roster files atomically."""
 
 import csv
 import os
@@ -32,14 +32,14 @@ def read_operators(path):
     return operators
 
 
-def save_operators(path, operators):
+def save_roster(path, rows):
     """Replace the roster after the entire new file has been written."""
     pending = tempfile.NamedTemporaryFile(mode="w", newline="", dir=os.path.dirname(path) or ".",
                                           delete=False)
     try:
         with pending:
             writer = csv.writer(pending, lineterminator="\n")
-            writer.writerows(sorted(operators.items()))
+            writer.writerows(sorted(rows))
         os.replace(pending.name, path)
     finally:
         if os.path.exists(pending.name):

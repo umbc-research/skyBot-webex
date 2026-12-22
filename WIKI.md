@@ -34,7 +34,7 @@ events_manager.py   — EventsManager: posts event cards to the Events space
 webhook_server.py   — Flask app: receives incoming WebEx webhook POSTs, routes to bot
 WeatherCompiler.py  — Fetches NOAA + ClearOutside data, computes cloud cover forecasts
 ScheduleReader.py   — Reads/writes one weekly schedule file (one per schedule cycle)
-operator_roster.py  — Reads/writes the live operator roster and training levels
+rosters.py          — Reads the operator roster and saves roster files atomically
 htmlParser.py       — Scrapes NOAA and ClearOutside HTML pages
 list_spaces.py      — Utility: prints all teams/spaces the bot is in (for finding space IDs)
 create_events_space.py — Utility: creates the standalone "Events" space (idempotent)
@@ -56,11 +56,10 @@ WebEx cloud
   │  POST /webhook  (message created event)
   ▼
 webhook_server.py → webhook_handler()
-  │  1. Validates resource == 'messages' and event == 'created'
+  │  1. Verifies the WebEx signature and checks for a message creation event
   │  2. Ignores messages from the bot itself (checks personId vs bot_id)
-  │  3. Fetches full message text via get_message(message_id)
-  │     (WebEx webhook only sends IDs, not content)
-  │  4. Extracts: room_id, person_email, message_id, parentId
+  │  3. Fetches the full message via get_message(message_id)
+  │  4. Uses the sender, space, message text and parentId from the fetched message
   ▼
 webex_main.py → SkyBotWebEx.handle_message()
   │  1. Strips "skybot " prefix if present
@@ -240,7 +239,7 @@ All general commands work from any space the bot is in.
 
 ### Admin-only commands
 
-Require the sender's email to be in `ADMINS`. If not authorized, bot replies with a permission error.
+Require the sender's WebEx account to have admin access.
 
 | Command | What it does |
 |---|---|
@@ -263,6 +262,13 @@ Require the sender's email to be in `ADMINS`. If not authorized, bot replies wit
 Send `@skyBot leave space` inside the old group space. The space and its messages stay in
 WebEx. The command skips blocked teams. Use it on spaces SkyBot no longer needs to update.
 If SkyBot is still tracking a session linked to that space, it will keep the saved space ID.
+
+### Director-only commands
+
+| Command | What it does |
+|---|---|
+| `admin add USERNAME` | Gives `USERNAME@umbc.edu` admin access |
+| `admin remove USERNAME` | Revokes admin access. For an existing admin outside UMBC, supply the full email address |
 
 ### `event add` / `event cancel` command detail
 
@@ -382,13 +388,22 @@ Edits are saved immediately to that cycle's file in `data/schedules/` (named by 
 
 ## 7. Authorization
 
-**Mechanism:** `ADMINS` in `.env` — comma-separated list of UMBC email addresses.
+The Director is `proutyr1@umbc.edu` and always has admin access. Only that
+account can grant or revoke access from WebEx. The `roster` command lists the
+current admins by username.
+
+SkyBot uses the comma-separated `ADMINS` emails in `.env` until the Director
+makes the first change. SkyBot then saves the updated list to the git-ignored
+`data/admins.csv` and reads that file on later startups. Every WebEx change takes
+effect immediately.
 
 ```
 ADMINS=admin1@umbc.edu,admin2@umbc.edu,coordinator@umbc.edu
 ```
 
-**Check:** `WebExClient.is_authorized(email, allowed_emails)` — case-insensitive comparison, whitespace-trimmed.
+SkyBot generates a webhook secret when registering with WebEx at startup and verifies
+the signature on every delivery. Authorization uses the sender email from the message
+fetched through the WebEx API. Email matching is case-insensitive.
 
 **`_check_admin(email, room_id, parent_id)`:** Called at the top of every admin command. Sends a permission error and returns False if not authorized; returns True if authorized. The command body only runs if it returns True.
 
@@ -410,7 +425,7 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | `BLOCKED_TEAM_IDS` | Comma-separated team IDs the bot must never write to (posts to spaces in those teams are skipped and logged; those spaces are never adopted) |
 | `WEBHOOK_URL` | Full public HTTPS URL that forwards to the bot's `/webhook` (e.g. `https://obs-web.rs.umbc.edu/webhook`); the bot registers it with WebEx exactly as written |
 | `FLASK_PORT` | Port Flask listens on (default: 8080) |
-| `ADMINS` | Comma-separated emails of the admins who can use restricted commands (was `AUTHORIZED_SHIFTERS`) |
+| `ADMINS` | Comma-separated emails used until the Director saves the first admin change |
 | `SCHEDULE_COORDINATOR_EMAIL` | Email of schedule coordinator (default: coordinator@umbc.edu) |
 | `PERMANENT_SPACE_MEMBERS` | Comma-separated emails always added as members to every new session space |
 | `DST_ACTIVE` | `True`/`False` — adjusts sunrise/sunset calculations for DST (default: True) |

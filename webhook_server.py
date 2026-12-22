@@ -5,6 +5,7 @@ Receives incoming messages from WebEx and routes them to the bot.
 """
 
 from flask import Flask, request, jsonify
+import hmac
 import logging
 import threading
 
@@ -12,12 +13,14 @@ app = Flask(__name__)
 
 # Bot instance (set by main.py on startup)
 _bot = None
+_webhook_secret = None
 
 
-def set_bot(bot_instance):
+def set_bot(bot_instance, webhook_secret):
     """Set the bot instance for handling commands."""
-    global _bot
+    global _bot, _webhook_secret
     _bot = bot_instance
+    _webhook_secret = webhook_secret.encode() if webhook_secret else None
 
 
 def _run_command(**kwargs):
@@ -44,8 +47,14 @@ def webhook_handler():
     WebEx sends a POST with event data when messages are created.
     We need to fetch the full message content separately (WebEx doesn't include it).
     """
-    if _bot is None:
-        return jsonify({'status': 'error', 'message': 'Bot not initialized'}), 503
+    if _bot is None or _webhook_secret is None:
+        return jsonify({'status': 'error', 'message': 'Webhook not configured'}), 503
+
+    # WebEx signs the raw HTTP body using the secret supplied at registration.
+    signature = request.headers.get('X-Spark-Signature', '').encode()
+    expected = hmac.new(_webhook_secret, request.get_data(), 'sha1').hexdigest().encode()
+    if not hmac.compare_digest(signature, expected):
+        return jsonify({'status': 'error', 'message': 'Invalid WebEx signature'}), 401
 
     try:
         data = request.json
@@ -65,22 +74,20 @@ def webhook_handler():
             return jsonify({'status': 'ignored', 'reason': 'Message from bot'})
 
         # Get the full message content (webhook only contains IDs)
-        message_id = event_data.get('id')
-        room_id = event_data.get('roomId')
-        person_email = event_data.get('personEmail')
-
-        # Fetch full message
-        message = _bot.client.get_message(message_id)
-        message_text = message.text or ''
+        message = _bot.client.get_message(event_data.get('id'))
+        if _bot.client.is_from_bot(message.personId):
+            return jsonify({'status': 'ignored', 'reason': 'Message from bot'})
+        if not message.personEmail or not message.roomId:
+            return jsonify({'status': 'ignored', 'reason': 'Message identity unavailable'})
 
         # Handle in the background so slow commands (e.g. check sessions) don't
         # outlast WebEx's webhook timeout and trigger retries/duplicate runs.
         threading.Thread(
             target=_run_command,
             kwargs=dict(
-                room_id=room_id,
-                message_text=message_text,
-                person_email=person_email,
+                room_id=message.roomId,
+                message_text=message.text or '',
+                person_email=message.personEmail,
                 parent_id=getattr(message, 'parentId', None),
             ),
             daemon=True,
