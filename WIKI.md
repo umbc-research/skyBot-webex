@@ -235,6 +235,8 @@ Y2lzY29zcGFyazov...,2026-06-29,1,0   ← day 1 (today)
 
 All general commands work from any space the bot is in.
 
+An unrecognized command gets a short reply pointing to `help`.
+
 **`skybot` prefix:** In group spaces, users @mention the bot, which WebEx strips. The bot also explicitly accepts a `skybot` prefix and strips it. Bare `skybot` with no command → `help`.
 
 ### Admin-only commands

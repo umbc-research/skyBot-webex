@@ -196,7 +196,10 @@ class SkyBotWebEx:
         if handled:
             print(f"{label} delivered to space {room_id} by user {person_email}")
         else:
-            print(f"{label} not recognized in space {room_id} from user {person_email}; no reply sent")
+            print(f"{label} not recognized in space {room_id} from user {person_email}")
+            self.client.send_message(
+                room_id, "Command not recognized. Send help for a list of commands.", parent_id=parent_id
+            )
 
     def _report_failure(self, room_id: str, parent_id: str, cmd: str, error: Exception):
         """Tell the sender a command failed and why (the traceback goes to the service log).

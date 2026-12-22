@@ -465,12 +465,15 @@ def test_command_logging_and_details():
     assert len(bot.client.sent) == 1, "details should be one message, not three"
     assert bot.client.sent[0][1].count("forecast") == 3
 
-    # Unknown command: logged as not recognized, nothing sent
+    # Unknown commands get one short reply in the same thread.
     bot = make_bot(WED, clear=True)
     out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        bot.handle_message("ROOM1", "what is this", "me@umbc.edu")
-    assert "not recognized" in out.getvalue() and bot.client.sent == []
+    with contextlib.redirect_stdout(out), patch.object(bot.client, "send_message") as send_message:
+        bot.handle_message("ROOM1", "what is this", "me@umbc.edu", parent_id="THREAD1")
+    assert "not recognized" in out.getvalue()
+    send_message.assert_called_once_with(
+        "ROOM1", "Command not recognized. Send help for a list of commands.", parent_id="THREAD1"
+    )
 
     # Handler error: logged as FAILED, still raised to the caller
     bot = make_bot(WED, clear=True)

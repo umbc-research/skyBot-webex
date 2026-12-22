@@ -6,6 +6,7 @@ shift roster and weather, and lets operators claim, trade and drop shifts from c
 
 Commands: send `@skyBot help` in WebEx. Full documentation is in [WIKI.md](WIKI.md) and a
 file-by-file overview is in [OVERVIEW.txt](OVERVIEW.txt).
+SkyBot replies to an unrecognized command with a short message pointing to `help`.
 
 Admins can send `@skyBot leave space` inside an old group space to remove SkyBot from it.
 
