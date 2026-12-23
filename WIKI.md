@@ -145,7 +145,7 @@ WebEx messages can't recur natively, so the weekly cron job posts each occurrenc
 3. If clear: `_create_session_thread(day, wc)` is called.
    - Looks up that night's shift schedule from its cycle's schedule via `ScheduleReader.getSchedule(weekday)`.
    - Builds operator message with `<@personEmail:x@umbc.edu>` mentions.
-   - Creates a new WebEx Space titled `Obs Ses YYYY-MM-DD` inside the team set by `WEBEX_OBS_TEAM_ID` (standalone if unset).
+   - Creates a new WebEx Space titled `Obs Ses YYYY-MM-DD` inside Observatory-General (Staff).
    - Adds each scheduled operator as a space member.
    - Posts operator assignments.
    - Posts initial weather forecast (`ccForecast`).
@@ -163,7 +163,7 @@ Command: `create session YYYY-MM-DD` (admins only).
 ### Daily update (existing session)
 On subsequent `daily_check` runs: if a space already exists and is not cancelled, posts updated weather + GO/Looks bad status inside the space.
 
-If a space titled `Obs Ses YYYY-MM-DD` already exists but isn't recorded in `sessions.csv`, the check adopts it (records its ID) and posts the update there instead of creating a duplicate. `create session` does the same.
+If a staff-team space titled `Obs Ses YYYY-MM-DD` already exists but isn't recorded in `sessions.csv`, the check adopts it (records its ID) and posts the update there instead of creating a duplicate. `create session` does the same.
 
 ### Evening update
 `obs_sess_check` at 15:05 re-checks tonight only and posts an updated forecast + observing hours or cancels.
@@ -177,7 +177,7 @@ Command: `cancel` — must be sent **from inside** the session space (not from t
 4. Writes `sessions.csv`.
 
 **Archiving:** skyBot does NOT auto-archive cancelled session spaces (decision 2026-08-20).
-The admin-operators archive them manually — this keeps `uncancel` simple (no unarchive step).
+Admins send `@skyBot archive session` inside the session space. SkyBot verifies the staff team, the dated session title, and its Webex moderator membership. SkyBot removes every other space membership, including the requesting admin, and checks that only SkyBot remains before archiving. These removals apply only to the session space. If a removal fails, the space stays open and completed removals stay in effect. An admin can rejoin the space and retry. SkyBot sends the result by DM. Archived dates within the tracking window are skipped by weather checks and session creation.
 
 ### Cancellation (automatic — weather)
 - `daily_check` at 12:05: if weather turns bad and `should_cancel` applies (day-of session, or weekend session from Friday on), posts Status: CANCELLED in the space and sets `is_cancelled=True`.
@@ -199,18 +199,18 @@ Command: `uncancel` — must be sent from inside the session space.
 
 **File:** `data/sessions.csv`
 
-**Format:** 4 rows (one per day slot), columns: `space_id,date,is_clear,is_cancelled`
+**Format:** 4 rows (one per day slot), columns: `space_id,date,is_clear,is_cancelled,archived`
 
 ```
-Y2lzY29zcGFyazov...,2026-06-29,1,0   ← day 1 (today)
-,2026-06-30,0,0                        ← day 2 (empty space_id = no session)
-,2026-07-01,0,0
-,2026-07-02,0,0
+Y2lzY29zcGFyazov...,2026-06-29,1,0,0   ← day 1 (today)
+,2026-06-30,0,0,0                        ← day 2 (empty space_id = no session)
+,2026-07-01,0,0,0
+,2026-07-02,0,0,0
 ```
 
 **`SessionStateManager` internals:**
 - Session records are keyed by date. Saving retains tonight and the next three nights.
-- `get_session_for_day(day)`: returns dict with `parent_id`, `is_clear`, `is_cancelled`, `date`. `day` is 1-indexed.
+- `get_session_for_day(day)`: returns dict with `parent_id`, `is_clear`, `is_cancelled`, `archived`, `date`. `day` is 1-indexed.
 - `set_session_for_day(day, ...)`: updates only the fields explicitly passed (None = no change).
 - `find_day_by_parent_id(space_id)`: returns 1–4 or None. Used by cancel/uncancel to identify which day's session a command came from.
 
@@ -286,6 +286,7 @@ Require the sender's WebEx account to have admin access.
 | Command | What it does |
 |---|---|
 | `check sessions` | Runs the 12:05 weather and session check on demand for tonight and the next two nights, with the usual session creation, cancellation, and Shift Calling updates |
+| `archive session` | Remove all other members and archive the current dated session space in Observatory-General (Staff) |
 | `create session YYYY-MM-DD` | Manually creates a session space for today/tomorrow/day after |
 | `trade YYYY-MM-DD SHIFT new_email` | Trades a shift for that night (shift owner, or any admin); updates the roster, space membership, posts announcement |
 | `claim YYYY-MM-DD SHIFT` | Operators and admins can take an open shift for themselves (see below) |
@@ -467,7 +468,7 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | `GATEWAY` | HTTPS base URL for the LiteLLM gateway, for example `https://gateway.aws.genai.umbc.edu` |
 | `APIKEY` | Gateway API key, kept in the server's `.env` |
 | `AI_MODEL` | Gateway model ID. SkyBot can infer it if the key has access to exactly one named model |
-| `WEBEX_OBS_TEAM_ID` | Team every `Obs Ses` space is created in (the bot must be a member of it); session spaces are standalone if unset |
+| `WEBEX_OBS_TEAM_ID` | Optional API ID of Observatory-General (Staff). Without it SkyBot resolves the exact team name among its teams |
 | `BLOCKED_TEAM_IDS` | Comma-separated team IDs the bot must never write to (posts to spaces in those teams are skipped and logged; those spaces are never adopted) |
 | `WEBHOOK_URL` | Full public HTTPS URL that forwards to the bot's `/webhook` (e.g. `https://obs-web.rs.umbc.edu/webhook`); the bot registers it with WebEx exactly as written |
 | `FLASK_PORT` | Port Flask listens on (default: 8080) |
@@ -491,7 +492,7 @@ Read on startup by `_read_config()`. Written by `enable ms` / `disable ms` / `au
 All in `data/`.
 
 ### `sessions.csv`
-Tracks active session spaces. 4 rows × 4 columns: `space_id,date,is_clear,is_cancelled`. Written after every state change. See [Section 5](#5-session-state-persistence).
+Tracks active session spaces. 4 rows × 5 columns: `space_id,date,is_clear,is_cancelled,archived`. Written after every state change. See [Section 5](#5-session-state-persistence).
 
 ### `data/schedules/<cycle start date>.csv`
 One file per schedule cycle, created by the bot and not tracked in git. Each is 7 days × 6 shifts = 42 data rows, separated by day-header rows.
@@ -559,7 +560,7 @@ Scrapes NOAA digital forecast pages and ClearOutside. Called internally by `Weat
 
 **Fix options:**
 1. Use `link session YYYY-MM-DD SPACE_ID` to re-link the bot to an existing space (find the space ID from the WebEx app URL or via `list_spaces.py`).
-2. Manually edit `sessions.csv`. Format: `space_id,YYYY-MM-DD,is_clear(1/0),is_cancelled(1/0)`.
+2. Manually edit `sessions.csv`. Format: `space_id,YYYY-MM-DD,is_clear(1/0),is_cancelled(1/0),archived(1/0)`.
 3. Use `create session YYYY-MM-DD` to create a fresh session space for the affected date (loses the old space but creates a new correct one).
 
 ### Wrong space IDs in .env
@@ -615,7 +616,7 @@ In group spaces, WebEx strips the @mention from the message text before deliveri
 ### Session spaces are real spaces, not threads
 
 Unlike Discord (which used forum threads), each observing session gets a full independent WebEx Space. This means:
-- Session spaces are created inside the team in `WEBEX_OBS_TEAM_ID` (standalone if unset). Teams listed in `BLOCKED_TEAM_IDS` are also never posted to or adopted from; messages to spaces in those teams are skipped and logged.
+- Session spaces are created and adopted in Observatory-General (Staff). Run `migrate_session_spaces.py` and then `migrate_session_spaces.py --apply` to move historical SkyBot-created standalone sessions. For a legacy linked space, SkyBot verifies the dated title and moves it into the staff team when first used. Teams listed in `BLOCKED_TEAM_IDS` are also never posted to or adopted from; messages to spaces in those teams are skipped and logged.
 - Space IDs (not message IDs) are stored in `sessions.csv`.
 - `cancel` and `uncancel` identify the session by matching `room_id` (where the message was sent) against stored space IDs.
 

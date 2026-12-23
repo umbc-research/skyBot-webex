@@ -5,6 +5,8 @@ Provides a simplified interface to the WebEx Teams SDK.
 """
 
 import base64
+from datetime import date
+from functools import cached_property
 import logging
 import os
 import re
@@ -13,6 +15,8 @@ from webexteamssdk import WebexTeamsAPI
 from typing import Optional, List
 
 log = logging.getLogger(__name__)
+SESSION_TITLE = re.compile(r"Obs Ses ([0-9]{4}-[0-9]{2}-[0-9]{2})")
+STAFF_TEAM = "Observatory-General (Staff)"
 
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
@@ -42,8 +46,6 @@ class WebExClient:
         self.blocked_team_ids = {
             t.strip() for t in os.getenv("BLOCKED_TEAM_IDS", "").split(",") if t.strip()
         }
-        # Team that every observing session space is created in (optional)
-        self.obs_team_id = os.getenv("WEBEX_OBS_TEAM_ID", "").strip() or None
         self._room_blocked = {}
         self._init_bot_info()
 
@@ -119,19 +121,65 @@ class WebExClient:
 
     # === Space Operations ===
 
+    @cached_property
+    def obs_team_id(self):
+        configured = os.getenv("WEBEX_OBS_TEAM_ID", "").strip()
+        teams = [self.api.teams.get(configured)] if configured else self.api.teams.list()
+        matches = [team.id for team in teams if team.name == STAFF_TEAM]
+        if len(matches) != 1 or not matches[0] or matches[0] in self.blocked_team_ids:
+            raise ValueError(f"SkyBot needs access to {STAFF_TEAM}. Check WEBEX_OBS_TEAM_ID and BLOCKED_TEAM_IDS.")
+        return matches[0]
+
     def create_space(self, title: str) -> str:
-        """Create a new space, inside the observing team if WEBEX_OBS_TEAM_ID is set. Returns the Space ID."""
-        kwargs = {"title": title}
-        if self.obs_team_id:
-            kwargs["teamId"] = self.obs_team_id
-        return self.api.rooms.create(**kwargs).id
+        return self.api.rooms.create(title=title, teamId=self.obs_team_id).id
 
     def find_space_by_title(self, title: str) -> Optional[str]:
-        """Return the ID of the space with this exact title (ignoring blocked teams), or None."""
-        for room in self.api.rooms.list():
-            if room.title == title and getattr(room, "teamId", None) not in self.blocked_team_ids:
+        for room in self.api.rooms.list(teamId=self.obs_team_id):
+            if room.title == title and room.teamId == self.obs_team_id:
                 return room.id
+        # A legacy session can outlive its entry in sessions.csv.
+        if self.bot_id:
+            for room in self.api.rooms.list(type="group"):
+                if room.title == title and room.teamId is None and room.creatorId == self.bot_id:
+                    self.ensure_session_team(room.id, title)
+                    return room.id
         return None
+
+    def ensure_session_team(self, room_id: str, title: str):
+        """Verify a linked session, moving a legacy standalone session into the staff team."""
+        room = self.api.rooms.get(room_id)
+        if room.type != "group" or room.title != title:
+            raise ValueError(f"The session space must be named {title}.")
+        if room.teamId is None:
+            room = self.api.rooms.update(room_id, title=title, teamId=self.obs_team_id)
+        if room.teamId != self.obs_team_id:
+            raise ValueError(f"{title} must belong to {STAFF_TEAM}.")
+
+    def archive_session(self, room_id: str) -> date:
+        room = self.api.rooms.get(room_id)
+        match = SESSION_TITLE.fullmatch(room.title or "")
+        if room.type != "group" or room.teamId != self.obs_team_id or not match:
+            raise ValueError(f"Send archive session inside an Obs Ses space in {STAFF_TEAM}.")
+        session_date = date.fromisoformat(match[1])
+        # Finish paging before deleting memberships so removals cannot shift later pages.
+        members = list(self.api.memberships.list(roomId=room_id))
+        if not self.bot_id or not any(
+            member.personId == self.bot_id and member.roomId == room_id and member.isModerator
+            for member in members
+        ):
+            raise ValueError("SkyBot must be a Webex moderator of this session space to archive it.")
+        for member in members:
+            if member.roomId == room_id and member.personId != self.bot_id:
+                self.api.memberships.delete(member.id)
+
+        remaining = list(self.api.memberships.list(roomId=room_id))
+        if len(remaining) != 1 or remaining[0].roomId != room_id or remaining[0].personId != self.bot_id:
+            raise RuntimeError("SkyBot could not verify it was the only member left. Retry archive session.")
+        if not remaining[0].isModerator:
+            raise ValueError("SkyBot lost moderator access before it could archive this space.")
+        # Webex archives team rooms through DELETE. It permanently deletes standalone rooms.
+        self.api.rooms.delete(room_id)
+        return session_date
 
     # === Membership Operations ===
 

@@ -83,6 +83,7 @@ class SkyBotWebEx:
             filepath=os.path.join(WEBEX_DIR, "data/sessions.csv")
         )
         self.state.read_sessions()
+        self.recovered_spaces = {s['parent_id'] for s in self.state.sessions_by_date.values() if s['parent_id']}
 
         # One-night shift trades/claims (they don't change the weekly schedule)
         self.overrides_path = os.path.join(WEBEX_DIR, "data/shift_overrides.csv")
@@ -134,6 +135,14 @@ class SkyBotWebEx:
 
         self._read_config()
         print("SkyBot WebEx initialized")
+
+    def _session_for_day(self, day):
+        session = self.state.get_session_for_day(day)
+        space_id = session['parent_id']
+        if space_id in self.recovered_spaces:
+            self.client.ensure_session_team(space_id, SessionManager.space_title(session['date']))
+            self.recovered_spaces.discard(space_id)
+        return session
 
     def _load_admins(self) -> list:
         """Use the saved admin list once the Director has made a change."""
@@ -215,7 +224,7 @@ class SkyBotWebEx:
             handled = self._dispatch(cmd, raw, room_id, person_email, parent_id)
         except Exception as error:
             print(f"{label} FAILED in space {room_id} for user {person_email}")
-            self._report_failure(room_id, parent_id, cmd, error)
+            self._report_failure(room_id, parent_id, cmd, error, person_email)
             raise
         if handled:
             print(f"{label} delivered to space {room_id} by user {person_email}")
@@ -225,17 +234,18 @@ class SkyBotWebEx:
                 room_id, "Command not recognized. Send help for a list of commands.", parent_id=parent_id
             )
 
-    def _report_failure(self, room_id: str, parent_id: str, cmd: str, error: Exception):
+    def _report_failure(self, room_id: str, parent_id: str, cmd: str, error: Exception, person_email: str):
         """Tell the sender a command failed and why (the traceback goes to the service log).
         Best effort: if this reply can't be sent either, only the log has it."""
         reason = re.sub(r"\s*\[Tracking ID:[^\]]*\]", "", str(error)).strip().splitlines()[0:1]
         reason = (reason[0] if reason else type(error).__name__)[:300]
+        text = f"Sorry, `{cmd}` ran into an error: {reason}\nAn admin can find the details in the service log."
         try:
-            self.client.send_message(
-                room_id,
-                f"Sorry, `{cmd}` ran into an error: {reason}\nAn admin can find the details in the service log.",
-                parent_id=parent_id
-            )
+            if cmd == 'archive session':
+                # The requesting admin may already have been removed from the space.
+                self.client.send_direct_message(person_email, text)
+            else:
+                self.client.send_message(room_id, text, parent_id=parent_id)
         except Exception:
             pass
 
@@ -283,6 +293,9 @@ class SkyBotWebEx:
         elif cmd == 'check sessions':
             if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_check_sessions(room_id, parent_id)
+        elif cmd == 'archive session':
+            if self._check_admin(person_email, room_id, parent_id):
+                self._cmd_archive_session(room_id, person_email)
         elif cmd == 'leave space':
             if self._check_admin(person_email, room_id, parent_id):
                 self.client.leave_space(room_id)
@@ -518,6 +531,7 @@ class SkyBotWebEx:
                 "- `check sessions` - Run the weather check now for tonight and the next two nights\n"
                 "- `create session YYYY-MM-DD` - Make a session space by hand (today through two days out)\n"
                 "- `cancel` / `uncancel` - Cancel or restore a session. Send it inside that night's session space\n"
+                "- `archive session` - Remove everyone else from this Obs Ses space, then archive it\n"
                 "- `leave space` - Remove SkyBot from the group space where you send this command\n\n"
                 "**Operators and schedule**\n"
                 "- `operator add username training|trained` - Add someone by UMBC username and level\n"
@@ -801,8 +815,10 @@ class SkyBotWebEx:
         lines = []
         for i in range(4):
             date = today + datetime.timedelta(days=i)
-            session = self.state.get_session_for_day(i + 1)
-            if session['parent_id']:
+            session = self._session_for_day(i + 1)
+            if session['archived']:
+                lines.append(f"{date}: Archived")
+            elif session['parent_id']:
                 if session['is_cancelled']:
                     status = "CANCELLED"
                 elif session['is_clear']:
@@ -848,7 +864,10 @@ class SkyBotWebEx:
             )
             return
 
-        session = self.state.get_session_for_day(day)
+        session = self._session_for_day(day)
+        if session['archived']:
+            self.client.send_message(room_id, f"The session space for {target_date} was archived.", parent_id=parent_id)
+            return
         if session['parent_id'] or self._adopt_existing_space(day):
             self.state.write_sessions()
             self.client.send_message(
@@ -867,6 +886,18 @@ class SkyBotWebEx:
         self.client.send_message(room_id, f"Session space created for {target_date}.", parent_id=parent_id)
 
     @_with_session_lock
+    def _cmd_archive_session(self, room_id, person_email):
+        session_date = self.client.archive_session(room_id)
+        day = (session_date - datetime.date.today()).days + 1
+        if 1 <= day <= 4 and self.state.get_session_for_day(day)['parent_id'] in (None, room_id):
+            self.state.set_session_for_day(day, archived=True)
+            self.state.write_sessions()
+        try:
+            self.client.send_direct_message(person_email, f"Archived Obs Ses {session_date}.")
+        except Exception:
+            logging.getLogger(__name__).exception("Could not confirm the archive by DM")
+
+    @_with_session_lock
     def _cmd_cancel(self, room_id: str, parent_id: str = None):
         """Handle cancel command."""
         day = self.state.find_day_by_parent_id(room_id)
@@ -878,7 +909,7 @@ class SkyBotWebEx:
             )
             return
 
-        session = self.state.get_session_for_day(day)
+        session = self._session_for_day(day)
         if session['is_cancelled']:
             self.client.send_message(room_id, "This session is already cancelled.")
             return
@@ -905,7 +936,7 @@ class SkyBotWebEx:
             )
             return
 
-        session = self.state.get_session_for_day(day)
+        session = self._session_for_day(day)
         if not session['is_cancelled']:
             self.client.send_message(room_id, "This session is not currently cancelled.")
             return
@@ -1049,8 +1080,9 @@ class SkyBotWebEx:
             )
             return
 
-        space_id = parts[3]
-        self.state.set_session_for_day(day, parent_id=space_id)
+        space_id = normalize_room_id(parts[3])
+        self.client.ensure_session_team(space_id, SessionManager.space_title(target_date))
+        self.state.set_session_for_day(day, parent_id=space_id, archived=False)
         self.state.write_sessions()
         self.client.send_message(room_id, f"Linked {target_date} to space {space_id}.", parent_id=parent_id)
 
@@ -1104,9 +1136,11 @@ class SkyBotWebEx:
 
         status_lines = []
         for day in [1, 2, 3]:
-            session = self.state.get_session_for_day(day)
+            session = self._session_for_day(day)
             date_str = session['date'].strftime('%Y-%m-%d')
-            if session['is_cancelled']:
+            if session['archived']:
+                status = "Archived"
+            elif session['is_cancelled']:
                 status = "Cancelled"
             elif session['is_clear']:
                 status = "Go!"
@@ -1152,7 +1186,7 @@ class SkyBotWebEx:
         print("Running obs session check...")
         wc = WeatherCompiler()
 
-        session = self.state.get_session_for_day(1)
+        session = self._session_for_day(1)
         if session['is_clear'] and session['parent_id']:
             # Post weather update
             details = wc.ccForecast(1, False)
@@ -1206,7 +1240,9 @@ class SkyBotWebEx:
 
     def _check_session(self, day: int, wc: WeatherCompiler):
         """Check/update a session for a specific day."""
-        session = self.state.get_session_for_day(day)
+        session = self._session_for_day(day)
+        if session['archived']:
+            return
         thread_date = datetime.date.today() + datetime.timedelta(days=day - 1)
         clear_hours = wc.ccAverage(day)
 
@@ -1378,7 +1414,7 @@ class SkyBotWebEx:
         Never lets a logging problem break the calling command or job."""
         try:
             today = datetime.date.today()
-            cancelled = self.state.get_session_for_day(1)['is_cancelled']
+            cancelled = self._session_for_day(1)['is_cancelled']
             date = str(today)
             schedule = self._schedule_for(today)
             ms_active = self._ms_active(today)
@@ -1454,7 +1490,7 @@ class SkyBotWebEx:
             )
             return None
 
-        space_id = self.state.get_session_for_day(day)['parent_id']
+        space_id = self._session_for_day(day)['parent_id']
         if not space_id:
             self.client.send_message(room_id, f"No session space exists for {target_date}.", parent_id=parent_id)
             return None

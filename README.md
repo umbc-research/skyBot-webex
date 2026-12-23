@@ -8,6 +8,17 @@ Commands: send `@skyBot help` in WebEx. Full documentation is in [WIKI.md](WIKI.
 file-by-file overview is in [OVERVIEW.txt](OVERVIEW.txt).
 SkyBot replies to an unrecognized command with a short message pointing to `help`.
 
+Every `Obs Ses YYYY-MM-DD` space belongs to **Observatory-General (Staff)**. Add SkyBot
+to that team. It resolves the team by name, or you can set `WEBEX_OBS_TEAM_ID` to its
+API ID. Before restarting an existing installation, run `migrate_session_spaces.py`
+with the bot's Python environment to list legacy spaces, then rerun with `--apply` to
+move SkyBot-created standalone spaces with their history. Review any spaces listed for
+manual handling. All space moderators must belong to the destination team for a move.
+
+An admin can send `@skyBot archive session` inside the session space. SkyBot must be
+a Webex moderator of that space. It removes every other space member, including the
+requesting admin, then archives the space and sends the admin a DM.
+
 Admins can send `@skyBot leave space` inside an old group space to remove SkyBot from it.
 
 The Director (`proutyr1`) can grant or revoke admin access with

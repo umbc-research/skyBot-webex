@@ -28,7 +28,7 @@ class SessionManager:
         operator_emails: List[str]
     ) -> str:
         """
-        Create a new space for an observing session (inside the observing team if configured).
+        Create a new space for an observing session (inside the observatory staff team).
 
         Args:
             date: The date of the observing session
@@ -109,7 +109,8 @@ class SessionStateManager:
                 parent_id = session.get('parent_id') or ''
                 is_clear = '1' if session.get('is_clear') else '0'
                 is_cancelled = '1' if session.get('is_cancelled') else '0'
-                f.write(f"{parent_id},{date},{is_clear},{is_cancelled}\n")
+                archived = '1' if session.get('archived') else '0'
+                f.write(f"{parent_id},{date},{is_clear},{is_cancelled},{archived}\n")
 
     def read_sessions(self):
         """Read session states from sessions.csv"""
@@ -119,11 +120,12 @@ class SessionStateManager:
                 for line in f.read().splitlines():
                     if not line.strip():
                         continue
-                    parent_id, date, is_clear, is_cancelled = line.split(',')
+                    parent_id, date, is_clear, is_cancelled, *archived = line.split(',')
                     self.sessions_by_date[datetime.date.fromisoformat(date)] = {
                         'parent_id': parent_id or None,
                         'is_clear': is_clear == '1',
                         'is_cancelled': is_cancelled == '1',
+                        'archived': archived == ['1'],
                     }
         except FileNotFoundError:
             # Initialize with empty state
@@ -146,6 +148,7 @@ class SessionStateManager:
             'is_clear': session.get('is_clear', False),
             'is_cancelled': session.get('is_cancelled', False),
             'date': date,
+            'archived': session.get('archived', False),
         }
 
     def set_session_for_day(
@@ -153,13 +156,18 @@ class SessionStateManager:
         day: int,
         parent_id: str = None,
         is_clear: bool = None,
-        is_cancelled: bool = None
+        is_cancelled: bool = None,
+        archived: bool = None
     ):
         """Update session info for a specific day."""
         date = datetime.date.today() + datetime.timedelta(days=day - 1)
         session = self.sessions_by_date.setdefault(date, {})
         if parent_id is not None:
             session['parent_id'] = parent_id
+        if archived is not None:
+            session['archived'] = archived
+            if archived:
+                session['parent_id'] = None
         if is_clear is not None:
             session['is_clear'] = is_clear
         if is_cancelled is not None:

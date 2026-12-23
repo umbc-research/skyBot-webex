@@ -34,7 +34,13 @@ webhook_server.py
 
 API WRAPPER
 -----------
+migrate_session_spaces.py
+  Lists legacy session spaces. --apply moves SkyBot-created standalone sessions into
+  Observatory-General (Staff).
+
 webex_client.py
+  Resolves the staff team and verifies session spaces and Webex moderator access.
+  Removes the other space members before archiving a session.
   Wrapper around the webexteamssdk library. Handles all WebEx API calls:
   sending messages, creating/managing spaces, adding/removing members,
   registering webhooks, and checking permissions.

@@ -17,7 +17,7 @@ PROGRESS UPDATE - 2026-12-22
 PROGRESS UPDATE - 2026-12-17
 ----------------------------
   - Running on obs-web.rs.umbc.edu behind Apache (/webhook proxied to the bot).
-  - Session spaces are now standalone (no team); BLOCKED_TEAM_IDS keeps the bot out of a team.
+  - All session spaces belong to Observatory-General (Staff). Admins can run archive session there to remove the other space members and archive it.
   - New: claim / drop / roster commands; trade open to the shift's owner; no one may hold both
     shifts of a pair (ES1/ES2, MS1/MS2, GS1/GS2); plain-language help + `help admins`.
   - Shift hours from the handbook calendar (shifts.py); midnight shifts follow it (auto ms).
@@ -88,7 +88,7 @@ Not Ported:
 
 Untested Flows:
   [x] Daily check end-to-end: session space creation, operator @mentions, weather post
-  [x] Session spaces created within UMBC Observatory team - SUPERSEDED 2026-12-17: now standalone
+  [x] Session spaces created within UMBC Observatory team - SUPERSEDED 2026-12-17: now Observatory-General (Staff)
   [x] cancel command - CONFIRMED WORKING
   [x] Daily check results posted to "Shift Calling" space
   [x] Shift roster posted to "Shift Trading" space on session creation
@@ -127,7 +127,7 @@ OPEN QUESTIONS (bring to Friday meeting)
 -----------------------------------------
   [x] Should skyBot auto-archive a session space on cancel, or leave it to moderators?
       DECISION (2026-08-20): leave it MANUAL - the admin-operators archive session spaces
-      themselves. skyBot does not auto-archive (keeps uncancel simple).
+      with archive session. skyBot does not auto-archive (keeps uncancel simple).
   [ ] Are there typically sessions on Friday, Saturday, and Sunday?
       Currently the bot auto-cancels weekend sessions (Sat/Sun) when the daily check runs
       on Friday. If weekend sessions do happen, should this auto-cancel be removed and

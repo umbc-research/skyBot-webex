@@ -9,7 +9,7 @@ import json
 import os
 import tempfile
 import types
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import webex_main
 from webex_main import SkyBotWebEx
@@ -58,6 +58,9 @@ class FakeClient:
 
     def send_direct_message(self, email, text, markdown=None):
         self.dms.append((email, text))
+
+    def ensure_session_team(self, room_id, title):
+        pass
 
     def find_space_by_title(self, title):
         return self.existing.get(title)
@@ -110,6 +113,7 @@ def make_bot(today, clear):
     _current_wc = FakeWC(clear)
     FakeDate._today = today
     bot = SkyBotWebEx.__new__(SkyBotWebEx)
+    bot.recovered_spaces = set()
     bot.client = FakeClient()
     bot.session_manager = FakeSessionManager()
     bot.state = SessionStateManager(filepath=os.path.join(TMPDIR, "sessions.csv"))
@@ -281,15 +285,16 @@ def test_blocked_team_guard():
     posted = []
     rooms = {
         "IN_BLOCKED": types.SimpleNamespace(id="IN_BLOCKED", title="Obs Ses 2026-07-08", teamId="BAD"),
-        "OK": types.SimpleNamespace(id="OK", title="Obs Ses 2026-07-08", teamId=None),
+        "OK": types.SimpleNamespace(id="OK", title="Obs Ses 2026-07-08", teamId="STAFF"),
     }
     api = types.SimpleNamespace(
-        rooms=types.SimpleNamespace(get=lambda rid: rooms[rid], list=lambda: list(rooms.values())),
+        rooms=types.SimpleNamespace(get=lambda rid: rooms[rid], list=lambda teamId: list(rooms.values())),
         messages=types.SimpleNamespace(create=lambda **kw: posted.append(kw["roomId"]) or types.SimpleNamespace(id="m")),
     )
     c = WebExClient.__new__(WebExClient)
     c.api, c.blocked_team_ids, c._room_blocked = api, {"BAD"}, {}
 
+    c.obs_team_id = "STAFF"
     assert c.send_message("IN_BLOCKED", "hi") is None and posted == []
     assert c.send_message("OK", "hi") == "m" and posted == ["OK"]
     assert c.find_space_by_title("Obs Ses 2026-07-08") == "OK", "must not adopt a blocked-team space"
@@ -298,19 +303,131 @@ def test_blocked_team_guard():
 def test_create_space_in_obs_team():
     from webex_client import WebExClient
 
-    created = []
-    api = types.SimpleNamespace(
-        rooms=types.SimpleNamespace(create=lambda **kw: created.append(kw) or types.SimpleNamespace(id="R"))
-    )
+    from webex_client import STAFF_TEAM
     c = WebExClient.__new__(WebExClient)
-    c.api, c.obs_team_id = api, "TEAM"
-    assert c.create_space("Obs Ses 2026-07-08") == "R"
-    c.obs_team_id = None
-    c.create_space("Obs Ses 2026-07-09")
-    assert created == [
-        {"title": "Obs Ses 2026-07-08", "teamId": "TEAM"},
-        {"title": "Obs Ses 2026-07-09"},
-    ]
+    c.api = Mock()
+    c.blocked_team_ids = {"BLOCKED"}
+    staff = types.SimpleNamespace(id="TEAM", name=STAFF_TEAM)
+    other = types.SimpleNamespace(id="OTHER", name="Other")
+    c.api.rooms.create.return_value.id = "R"
+    with patch.dict(os.environ, {"WEBEX_OBS_TEAM_ID": ""}):
+        for teams in ([], [other], [staff, staff], [types.SimpleNamespace(id="BLOCKED", name=STAFF_TEAM)]):
+            c.api.teams.list.return_value = teams
+            try:
+                c.create_space("Obs Ses 2026-07-08")
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Unresolved or blocked staff team allowed creation")
+        c.api.rooms.create.assert_not_called()
+        c.api.teams.list.return_value = [other, staff]
+        assert c.create_space("Obs Ses 2026-07-08") == "R"
+        c.api.rooms.create.assert_called_once_with(title="Obs Ses 2026-07-08", teamId="TEAM")
+
+
+def test_archive_session_command():
+    from webex_client import WebExClient
+
+    bot = _trade_bot()
+    client = WebExClient.__new__(WebExClient)
+    client.obs_team_id, client.bot_id = "STAFF", "BOT"
+    client.api = Mock()
+    client.send_message = bot.client.send_message
+    client.send_direct_message = Mock()
+    bot.client = client
+    room = types.SimpleNamespace(type="group", title=f"Obs Ses {WED}", teamId="STAFF")
+    client.api.rooms.get.return_value = room
+    member = types.SimpleNamespace(personId="BOT", roomId="SPACE1", isModerator=True)
+    operator = types.SimpleNamespace(id="OP", personId="OPERATOR", roomId="SPACE1", isModerator=False)
+    admin = types.SimpleNamespace(id="ADMIN", personId="MOD", roomId="SPACE1", isModerator=True)
+    memberships = [member, operator, admin]
+
+    def list_memberships(roomId):
+        assert roomId == "SPACE1"
+        return iter(memberships)
+
+    client.api.memberships.list.side_effect = list_memberships
+    bot.handle_message("SPACE1", "archive session", "student@umbc.edu")
+    client.api.rooms.get.assert_not_called()
+
+    for obj, name, invalid in (
+        (room, "teamId", None), (room, "teamId", "OTHER"), (room, "title", "Shift Calling"),
+        (room, "type", "direct"), (member, "isModerator", False), (member, "personId", "OTHER"),
+    ):
+        with patch.object(obj, name, invalid):
+            try:
+                bot.handle_message("SPACE1", "archive session", "mod@umbc.edu")
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"Archived despite {name}={invalid}")
+        client.api.rooms.delete.assert_not_called()
+        client.api.memberships.delete.assert_not_called()
+        assert bot.state.get_session_for_day(1)["parent_id"] == "SPACE1"
+
+    def remove_member(membership_id):
+        if membership_id == "ADMIN":
+            raise RuntimeError("Webex refused to remove the admin")
+        memberships.remove(operator)
+
+    client.api.memberships.delete.side_effect = remove_member
+    try:
+        bot.handle_message("SPACE1", "archive session", "mod@umbc.edu")
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("A failed removal must stop the archive")
+    client.api.rooms.delete.assert_not_called()
+    assert memberships == [member, admin]
+    assert not bot.state.get_session_for_day(1)["archived"]
+    assert "refused" in client.send_direct_message.call_args.args[1]
+
+    # Webex can still report a membership after a delete. Never archive on that response.
+    client.api.memberships.delete.side_effect = lambda membership_id: None
+    try:
+        bot.handle_message("SPACE1", "archive session", "mod@umbc.edu")
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("Archived before verifying the remaining membership")
+    client.api.rooms.delete.assert_not_called()
+    assert not bot.state.get_session_for_day(1)["archived"]
+
+    client.send_direct_message.reset_mock()
+    client.api.memberships.delete.side_effect = lambda membership_id: memberships.remove(admin)
+    bot.handle_message("SPACE1", "archive session", "mod@umbc.edu")
+    assert client.api.memberships.delete.call_args_list == [call("OP"), call("ADMIN"), call("ADMIN"), call("ADMIN")]
+    assert memberships == [member]
+    client.api.rooms.delete.assert_called_once_with("SPACE1")
+    client.send_direct_message.assert_called_once()
+    bot.state.read_sessions()
+    session = bot.state.get_session_for_day(1)
+    assert session["archived"] and session["parent_id"] is None
+    bot._check_session(1, _current_wc)
+    bot._cmd_create_session("ROOM", f"create session {WED}")
+    assert not bot.session_manager.calls and bot.state.get_session_for_day(1)["parent_id"] is None
+
+
+def test_move_legacy_session():
+    from webex_client import WebExClient
+    c = WebExClient.__new__(WebExClient)
+    c.api, c.obs_team_id = Mock(), "STAFF"
+    title = "Obs Ses 2026-07-08"
+    room = types.SimpleNamespace(type="group", title=title, teamId=None)
+    c.api.rooms.get.return_value = room
+    c.api.rooms.update.return_value = types.SimpleNamespace(teamId="STAFF")
+    c.ensure_session_team("OLD", title)
+    c.api.rooms.update.assert_called_once_with("OLD", title=title, teamId="STAFF")
+    room.teamId = "BLOCKED"
+    try:
+        c.ensure_session_team("OLD", title)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Accepted a session from the wrong team")
+    room.teamId = "STAFF"
+    c.ensure_session_team("OLD", title)
+    assert c.api.rooms.update.call_count == 1
 
 
 def test_normalize_room_id():
@@ -1581,6 +1698,8 @@ if __name__ == "__main__":
     test_shift_trading_failure_keeps_session_space()
     test_blocked_team_guard()
     test_create_space_in_obs_team()
+    test_archive_session_command()
+    test_move_legacy_session()
     test_normalize_room_id()
     test_claim_open_shift()
     test_trade_permissions()
