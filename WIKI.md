@@ -297,6 +297,7 @@ Require the sender's WebEx account to have admin access.
 | `auto ms` | Midnight shifts follow the handbook calendar (the default); persists to config.csv |
 | `enable ms` / `disable ms` | Force midnight shifts on or off for every night until `auto ms`; persists to config.csv |
 | `schedule [next\|YYYY-MM-DD] DAY SHIFT USERNAME` | Updates the weekly schedule of this cycle (or the next cycle, or the cycle containing that date); e.g. `schedule next mon ES1 broslin1` |
+| `hours USERNAME YYYY-MM-DD` | DMs the admin a shift breakdown and total for the Sunday–Saturday week containing the date |
 | `operator add USERNAME training\|trained` | Adds an Operator in Training or an Operator using `USERNAME@umbc.edu` |
 | `operator level USERNAME training\|trained` | Changes an operator's level |
 | `link session YYYY-MM-DD SPACE_ID` | Re-links the bot to an existing session space (recovery if sessions.csv is out of sync) |
@@ -408,6 +409,8 @@ A CSV for reporting on shifts that could have been held. Every night, one row pe
 | `missed` | `1` for `unfilled` and `cancelled`, `0` for `staffed` |
 
 Rows for tonight are rewritten whenever tonight's status changes (the 12:05 check, the 15:05 check, `cancel`, `uncancel`, `create session`, and any `claim`/`trade` for tonight), so the last write before midnight is the final record. Nights the bot never saw (for example, it was down for the whole day) have no rows. The file is git-ignored; copy it off the server for reporting. A failure to write it is logged and never interrupts a command or job.
+
+For example, `hours h188 2026-12-12` reports December 6–12. Each overnight shift belongs to its observing date, including Saturday shifts that end on Sunday morning. The report uses completed handbook windows for shifts logged as staffed, excludes missed shifts, and counts overlapping time once in the total. A staffed shift without handbook hours is listed separately and contributes no hours. The log records assignments and session status. It does not track actual attendance.
 
 ### Schedule cycles and the `schedule` command
 

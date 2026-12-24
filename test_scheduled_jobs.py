@@ -594,6 +594,47 @@ def test_shift_log():
     assert es2["operator"] == "new@umbc.edu" and es2["outcome"] == "staffed" and es2["missed"] == "0"
 
 
+def test_weekly_hours():
+    bot = _trade_bot()
+    admin = "mod@umbc.edu"
+    bot.handle_message("ROOM", "hours h188 2026-12-12", "student@umbc.edu")
+    assert "permission" in bot.client.sent[-1][1] and not bot.client.dms
+    for command in ("hours", "hours h188 2026-02-30", "hours h188 20261212", "hours h188@other.edu 2026-12-12"):
+        bot.handle_message("ROOM", command, admin)
+        assert "hours USERNAME YYYY-MM-DD" in bot.client.sent[-1][1]
+    bot.handle_message("ROOM", "hours h188 2026-12-12", admin)
+    assert "No shift log" in bot.client.dms[-1][1]
+
+    with open(bot.shift_log_path, "w") as f:
+        f.write("date,shift,operator,weather_call,outcome,missed\n"
+                "2026-12-12,GS2,H188@umbc.edu,GO,staffed,0\n"
+                "2026-12-06,MS1,h188@umbc.edu,GO,staffed,0\n"
+                "2026-12-06,ES2,h188@umbc.edu,GO,staffed,0\n"
+                "2026-12-05,GS2,h188@umbc.edu,GO,staffed,0\n"
+                "2026-12-13,ES2,h188@umbc.edu,GO,staffed,0\n"
+                "2026-12-08,ES1,h188@umbc.edu,CANCELLED,cancelled,1\n"
+                "2026-12-09,ES1,h188@umbc.edu,GO,staffed,1\n"
+                "2026-12-10,ES1,h188@other.edu,GO,staffed,0\n"
+                "2026-07-05,MS1,h188@umbc.edu,GO,staffed,0\n")
+    with patch.object(webex_main.datetime, "datetime", wraps=real_dt.datetime) as clock:
+        clock.now.return_value = real_dt.datetime(2026, 12, 14)
+        for day in range(6, 13):
+            bot.handle_message("ROOM", f"skyBot hours H188 2026-12-{day:02d}", admin)
+        assert len(set(bot.client.dms[-7:])) == 1
+        recipient, report = bot.client.dms[-1]
+        assert recipient == admin and "2026-12-06 through 2026-12-12" in report
+        assert "2026-12-12 GS2 03:00–07:30 (4.5 h)" in report
+        assert report.index("12-06 ES2") < report.index("12-06 MS1") < report.index("12-12 GS2")
+        assert "Total: 14.5 h" in report  # ES2 and MS1 overlap for one hour.
+        clock.now.return_value = real_dt.datetime(2026, 12, 13, 7)
+        bot.handle_message("ROOM", "hours h188 2026-12-07", admin)
+        assert "Total: 10 h" in bot.client.dms[-1][1] and "GS2" not in bot.client.dms[-1][1]
+        bot.handle_message("ROOM", "hours h188 2026-07-05", admin)
+        assert "no handbook hours" in bot.client.dms[-1][1]
+        bot.handle_message("ROOM", "hours former 2027-01-01", admin)
+        assert "2026-12-27 through 2027-01-02" in bot.client.dms[-1][1] and "Total: 0 h" in bot.client.dms[-1][1]
+
+
 def test_command_logging_and_details():
     import contextlib
     import io
@@ -1727,6 +1768,7 @@ if __name__ == "__main__":
     test_claim_open_shift()
     test_trade_permissions()
     test_shift_log()
+    test_weekly_hours()
     test_command_logging_and_details()
     test_help_messages()
     test_obs_ai_space_and_guardrails()

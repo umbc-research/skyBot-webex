@@ -6,6 +6,7 @@ ENTRY POINT
 webex_main.py
   Main bot logic. Contains the SkyBotWebEx class with all command handlers (_cmd_*)
   and scheduled jobs. Starts the Flask webhook server and APScheduler on launch.
+  The admin hours command reads the shift log and DMs a weekly breakdown and total.
   Replies to unrecognized commands with a short message pointing to help.
   Imports shared modules from the same directory (WeatherCompiler, ScheduleReader).
 

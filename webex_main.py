@@ -287,6 +287,9 @@ class SkyBotWebEx:
             self._cmd_admin(room_id, cmd, person_email, parent_id)
 
         # Admin-only commands
+        elif cmd == 'hours' or cmd.startswith('hours '):
+            if self._check_admin(person_email, room_id, parent_id):
+                self._cmd_hours(room_id, cmd, person_email, parent_id)
         elif cmd == 'operator' or cmd.startswith('operator '):
             if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_operator(room_id, cmd, parent_id)
@@ -534,6 +537,7 @@ class SkyBotWebEx:
                 "- `archive session` - Get moderator access, remove everyone else from this Obs Ses space, then archive it\n"
                 "- `leave space` - Remove SkyBot from the group space where you send this command\n\n"
                 "**Operators and schedule**\n"
+                "- `hours USERNAME YYYY-MM-DD` - Get a DM with logged shift hours for the Sunday–Saturday week containing that date\n"
                 "- `operator add username training|trained` - Add someone by UMBC username and level\n"
                 "- `operator level username training|trained` - Change an existing operator's level\n"
                 "- `schedule [next] mon ES1 username` - Change this cycle's weekly schedule, or the next cycle's with `next` (you can also name any date inside a cycle)\n"
@@ -1407,6 +1411,62 @@ class SkyBotWebEx:
             if d == date:
                 schedule[i][1] = email
         return schedule
+
+    def _cmd_hours(self, room_id, cmd, person_email, parent_id=None):
+        args = cmd.split()
+        usage = "Use hours USERNAME YYYY-MM-DD with any date in the Sunday–Saturday week."
+        if (len(args) != 3 or not UMBC_USERNAME.fullmatch(args[1])
+                or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", args[2])):
+            self.client.send_message(room_id, usage, parent_id=parent_id)
+            return
+        username = args[1]
+        try:
+            day = datetime.date.fromisoformat(args[2])
+            sunday = day - datetime.timedelta(days=(day.weekday() + 1) % 7)
+            saturday = sunday + datetime.timedelta(days=6)
+        except (ValueError, OverflowError):
+            self.client.send_message(room_id, usage, parent_id=parent_id)
+            return
+
+        first, last = sunday.isoformat(), saturday.isoformat()
+        email = operator_email(username)
+        lines = [f"Logged shift hours for {username}, {first} through {last}"]
+        try:
+            with SESSION_LOCK, open(self.shift_log_path, newline='') as f:
+                assignments = sorted({
+                    (row['date'], row['shift']) for row in csv.DictReader(f)
+                    if first <= row['date'] <= last and row['operator'].strip().lower() == email
+                    and row['outcome'] == 'staffed' and row['missed'] == '0'
+                })
+        except FileNotFoundError:
+            self.client.send_direct_message(person_email, lines[0] + "\nNo shift log is available.")
+            return
+
+        now = datetime.datetime.now()
+        completed = []
+        unknown = []
+        for night, shift in assignments:
+            window = shifts.shift_windows(datetime.date.fromisoformat(night)).get(shift)
+            if window is None:
+                unknown.append(f"{night} {shift} — no handbook hours available")
+            elif window[1] <= now:
+                completed.append((*window, night, shift))
+
+        total = datetime.timedelta()
+        previous_end = None
+        for start, end, night, shift in sorted(completed):
+            hours = (end - start).total_seconds() / 3600
+            lines.append(f"{night} {shift} {start:%H:%M}–{end:%H:%M} ({hours:g} h)")
+            # Someone can staff consecutive shifts whose handbook windows overlap.
+            uncovered_start = max(start, previous_end) if previous_end else start
+            if end > uncovered_start:
+                total += end - uncovered_start
+                previous_end = end
+        if not completed and not unknown:
+            lines.append("No completed staffed shifts were logged.")
+        lines.extend(unknown)
+        lines.append(f"Total: {total.total_seconds() / 3600:g} h (completed handbook hours, overlaps counted once)")
+        self.client.send_direct_message(person_email, "\n".join(lines))
 
     def _log_tonight(self):
         """Rewrite tonight's rows in shift_log.csv (one row per shift) from the current state.

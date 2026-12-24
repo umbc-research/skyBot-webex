@@ -21,6 +21,7 @@ PROGRESS UPDATE - 2026-12-17
   - New: claim / drop / roster commands; trade open to the shift's owner; no one may hold both
     shifts of a pair (ES1/ES2, MS1/MS2, GS1/GS2); plain-language help + `help admins`.
   - Shift hours from the handbook calendar (shifts.py); midnight shifts follow it (auto ms).
+  - Admins can request weekly staffed hours by username with hours USERNAME YYYY-MM-DD.
   - data/shift_log.csv (staffed / unfilled / cancelled per shift) and data/shift_changes.csv
     (every claim/trade/drop/schedule change, also DM'd to the other admins).
   - Schedules are per cycle (about a month; the handbook's Table 2 rows): `schedule [next] ...` edits

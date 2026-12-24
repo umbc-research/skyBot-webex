@@ -33,6 +33,10 @@ as the email address. The `roster` command lists
 Operators and Operators in Training. Each shift pair (ES1/ES2, MS1/MS2, GS1/GS2)
 can have at most one Operator in Training.
 
+An admin can send `@skyBot hours h188 2026-12-12` to get a DM listing h188’s completed
+shifts and total handbook hours for December 6–12. Any date in that Sunday–Saturday week
+gives the same report. Hours come from the staffed shift log.
+
 ## Obs AI
 
 1. Add SkyBot to the **Obs AI** WebEx space. Use the UUID after `space=` in its WebEx link,
