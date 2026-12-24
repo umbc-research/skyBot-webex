@@ -293,9 +293,6 @@ class SkyBotWebEx:
         elif cmd == 'operator' or cmd.startswith('operator '):
             if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_operator(room_id, cmd, parent_id)
-        elif cmd == 'remove operator' or cmd.startswith('remove operator '):
-            if self._check_admin(person_email, room_id, parent_id):
-                self._cmd_remove_operator(room_id, cmd, parent_id)
         elif cmd == 'check sessions':
             if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_check_sessions(room_id, parent_id)
@@ -542,7 +539,7 @@ class SkyBotWebEx:
                 "**Operators and schedule**\n"
                 "- `hours USERNAME YYYY-MM-DD` - Get a DM with logged shift hours for the Sunday–Saturday week containing that date\n"
                 "- `operator add username training|trained` - Add someone to the roster and staff team by UMBC username\n"
-                "- `remove operator username` - Remove someone from the operator roster and keep their Webex team membership\n"
+                "- `operator remove username` - Remove someone from the operator roster and keep their Webex team membership\n"
                 "- `operator level username training|trained` - Change an existing operator's level\n"
                 "- `schedule [next] mon ES1 username` - Change this cycle's weekly schedule, or the next cycle's with `next` (you can also name any date inside a cycle)\n"
                 "- `trade YYYY-MM-DD SHIFT email` - Move any shift to someone else, even if it isn't yours\n"
@@ -599,7 +596,7 @@ class SkyBotWebEx:
                 "**Other**\n"
                 "- `ping` - Check that skyBot is awake\n"
                 "- `help` - Show this message\n"
-                "- `help admins` - Commands for admins\n\n"
+                "- `help admins` - All admin commands\n\n"
                 f"{ai_help}"
                 "Full documentation: https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md\n"
             )
@@ -681,13 +678,16 @@ class SkyBotWebEx:
 
     @_with_session_lock
     def _cmd_operator(self, room_id: str, cmd: str, parent_id: str = None):
-        """Add a roster entry or change an existing operator's level."""
+        """Manage operator roster entries and levels."""
         args = cmd.split()
+        if len(args) >= 2 and args[1] == 'remove':
+            self._cmd_remove_operator(room_id, args, parent_id)
+            return
         adding = len(args) == 4 and args[1] == 'add'
         changing = len(args) == 4 and args[1] == 'level'
         if not (adding or changing) or args[-1] not in (TRAINING, TRAINED):
             self.client.send_message(
-                room_id, "Use `operator add USERNAME training|trained` or "
+                room_id, "Use `operator add USERNAME training|trained`, `operator remove USERNAME`, or "
                 "`operator level USERNAME training|trained`.", parent_id=parent_id
             )
             return
@@ -734,11 +734,9 @@ class SkyBotWebEx:
                           f"Retry with `operator add {username} {level}`.")
         self.client.send_message(room_id, reply, parent_id=parent_id)
 
-    @_with_session_lock
-    def _cmd_remove_operator(self, room_id, cmd, parent_id=None):
-        args = cmd.split()
+    def _cmd_remove_operator(self, room_id, args, parent_id=None):
         if len(args) != 3 or not UMBC_USERNAME.fullmatch(args[2]) or args[2] in ('0', '1'):
-            self.client.send_message(room_id, "Use `remove operator USERNAME` with a UMBC username.",
+            self.client.send_message(room_id, "Use `operator remove USERNAME` with a UMBC username.",
                                      parent_id=parent_id)
             return
 

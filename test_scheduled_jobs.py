@@ -739,11 +739,16 @@ def test_help_messages():
     assert "https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md" in general, "wiki link"
     for cmd in ("`details`", "`graph`", "`sessions`", "`roster`", "`claim ", "`trade ", "`ping`", "`help admins`"):
         assert cmd in general, cmd
-    assert all(cmd not in general for cmd in ("check sessions", "link session", "leave space"))
+    admin_only = ("admin add", "admin remove", "check sessions", "create session", "cancel", "uncancel",
+                  "archive session", "leave space", "hours", "operator add", "operator remove", "operator level",
+                  "schedule [next]", "auto ms", "enable ms", "disable ms", "event add", "event cancel", "link session")
+    for cmd in admin_only:
+        assert f"`{cmd}" not in general, cmd
     assert "https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md" in admins, "wiki link"
     for cmd in ("`check sessions`", "`cancel`", "`schedule ", "`auto ms`", "`enable ms`", "`event add", "`link session", "`leave space`",
                 "`admin add username`", "`admin remove username`"):
         assert cmd in admins, cmd
+    assert admins.index("`operator add username training|trained`") < admins.index("`operator remove username`")
     assert all(len(t.encode()) < 7000 for t in (general, admins)), "must fit in one WebEx message"
 
 
@@ -1562,14 +1567,14 @@ def test_remove_operator():
             assert [c[0] for c in client.mock_calls] == ["is_authorized", "send_message"]
             return client.send_message.call_args.args[1]
 
-        assert "permission" in run("remove operator new", "new@umbc.edu")
-        for command in ("remove operator", "remove operator new legacy", "remove operator new@umbc.edu"):
-            assert "remove operator USERNAME" in run(command)
+        assert "permission" in run("operator remove new", "new@umbc.edu")
+        for command in ("operator remove", "operator remove new legacy", "operator remove new@umbc.edu"):
+            assert "operator remove USERNAME" in run(command)
         assert set(bot._operator_levels()) == {"legacy@umbc.edu", "new@umbc.edu"}
-        assert "Removed new" in run("skyBot REMOVE OPERATOR New")
-        assert "not on the roster" in run("remove operator new")
+        assert "Removed new" in run("skyBot OPERATOR REMOVE New")
+        assert "not on the roster" in run("operator remove new")
         assert _cycle_bot(tmp)._operator_levels() == {"legacy@umbc.edu": "trained"}
-        assert "Removed legacy" in run("remove operator legacy")
+        assert "Removed legacy" in run("operator remove legacy")
         assert os.path.isfile(bot.operators_path) and not bot._operator_levels()
 
 

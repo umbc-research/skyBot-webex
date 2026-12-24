@@ -100,7 +100,7 @@ data/operators.csv
   row. An optional second column sets the level, which defaults to trained.
 
 data/operator_roster.csv   (created by the bot; not in git)
-  Live roster maintained by the admin commands operator add, operator level, and remove operator.
+  Live roster maintained by the admin commands operator add, operator level, and operator remove.
   After a roster add, SkyBot ensures the operator belongs to Observatory-General (Staff).
   Each row contains a username and level (training or trained). SkyBot derives email
   addresses as username@umbc.edu. Shift assignments allow at most one Operator in
