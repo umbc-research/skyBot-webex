@@ -17,7 +17,7 @@ PROGRESS UPDATE - 2026-12-22
 PROGRESS UPDATE - 2026-12-17
 ----------------------------
   - Running on obs-web.rs.umbc.edu behind Apache (/webhook proxied to the bot).
-  - All session spaces belong to Observatory-General (Staff). Admins can run archive session there to remove the other space members and archive it.
+  - All session spaces belong to Observatory-General (Staff). Admins can run archive session there to have SkyBot request moderator access, remove everyone else and archive the space as its last member.
   - New: claim / drop / roster commands; trade open to the shift's owner; no one may hold both
     shifts of a pair (ES1/ES2, MS1/MS2, GS1/GS2); plain-language help + `help admins`.
   - Shift hours from the handbook calendar (shifts.py); midnight shifts follow it (auto ms).

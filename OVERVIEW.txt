@@ -39,7 +39,7 @@ migrate_session_spaces.py
   Observatory-General (Staff).
 
 webex_client.py
-  Resolves the staff team and verifies session spaces and Webex moderator access.
+  Resolves the staff team, verifies session spaces and requests Webex moderator access when needed.
   Removes the other space members before archiving a session.
   Wrapper around the webexteamssdk library. Handles all WebEx API calls:
   sending messages, creating/managing spaces, adding/removing members,

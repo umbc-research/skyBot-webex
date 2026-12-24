@@ -531,7 +531,7 @@ class SkyBotWebEx:
                 "- `check sessions` - Run the weather check now for tonight and the next two nights\n"
                 "- `create session YYYY-MM-DD` - Make a session space by hand (today through two days out)\n"
                 "- `cancel` / `uncancel` - Cancel or restore a session. Send it inside that night's session space\n"
-                "- `archive session` - Remove everyone else from this Obs Ses space, then archive it\n"
+                "- `archive session` - Get moderator access, remove everyone else from this Obs Ses space, then archive it\n"
                 "- `leave space` - Remove SkyBot from the group space where you send this command\n\n"
                 "**Operators and schedule**\n"
                 "- `operator add username training|trained` - Add someone by UMBC username and level\n"

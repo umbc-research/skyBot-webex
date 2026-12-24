@@ -11,7 +11,7 @@ import logging
 import os
 import re
 
-from webexteamssdk import WebexTeamsAPI
+from webexteamssdk import ApiError, WebexTeamsAPI
 from typing import Optional, List
 
 log = logging.getLogger(__name__)
@@ -163,11 +163,21 @@ class WebExClient:
         session_date = date.fromisoformat(match[1])
         # Finish paging before deleting memberships so removals cannot shift later pages.
         members = list(self.api.memberships.list(roomId=room_id))
-        if not self.bot_id or not any(
-            member.personId == self.bot_id and member.roomId == room_id and member.isModerator
-            for member in members
-        ):
-            raise ValueError("SkyBot must be a Webex moderator of this session space to archive it.")
+        own = next((m for m in members if m.roomId == room_id and m.personId == self.bot_id), None)
+        if not self.bot_id or own is None:
+            raise ValueError("SkyBot could not find its membership in this session space.")
+        if not own.isModerator:
+            try:
+                promoted = self.api.memberships.update(own.id, isModerator=True)
+            except ApiError as exc:
+                if exc.status_code == 403:
+                    raise ValueError(
+                        "Webex denied SkyBot moderator access. Ask a space moderator to promote "
+                        "SkyBot, then retry archive session."
+                    ) from exc
+                raise
+            if promoted.id != own.id or promoted.isModerator is not True:
+                raise ValueError("Webex did not confirm SkyBot's promotion. No members were removed.")
         for member in members:
             if member.roomId == room_id and member.personId != self.bot_id:
                 self.api.memberships.delete(member.id)
@@ -177,7 +187,7 @@ class WebExClient:
             raise RuntimeError("SkyBot could not verify it was the only member left. Retry archive session.")
         if not remaining[0].isModerator:
             raise ValueError("SkyBot lost moderator access before it could archive this space.")
-        # Webex archives team rooms through DELETE. It permanently deletes standalone rooms.
+        # SkyBot must still be a moderator when it archives the team room.
         self.api.rooms.delete(room_id)
         return session_date
 

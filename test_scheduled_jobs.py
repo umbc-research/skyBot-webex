@@ -337,7 +337,7 @@ def test_archive_session_command():
     bot.client = client
     room = types.SimpleNamespace(type="group", title=f"Obs Ses {WED}", teamId="STAFF")
     client.api.rooms.get.return_value = room
-    member = types.SimpleNamespace(personId="BOT", roomId="SPACE1", isModerator=True)
+    member = types.SimpleNamespace(id="SELF", personId="BOT", roomId="SPACE1", isModerator=True)
     operator = types.SimpleNamespace(id="OP", personId="OPERATOR", roomId="SPACE1", isModerator=False)
     admin = types.SimpleNamespace(id="ADMIN", personId="MOD", roomId="SPACE1", isModerator=True)
     memberships = [member, operator, admin]
@@ -352,7 +352,7 @@ def test_archive_session_command():
 
     for obj, name, invalid in (
         (room, "teamId", None), (room, "teamId", "OTHER"), (room, "title", "Shift Calling"),
-        (room, "type", "direct"), (member, "isModerator", False), (member, "personId", "OTHER"),
+        (room, "type", "direct"), (member, "personId", "OTHER"),
     ):
         with patch.object(obj, name, invalid):
             try:
@@ -365,7 +365,29 @@ def test_archive_session_command():
         client.api.memberships.delete.assert_not_called()
         assert bot.state.get_session_for_day(1)["parent_id"] == "SPACE1"
 
+    client.api.memberships.update.assert_not_called()
+    member.isModerator = False
+    client.api.memberships.update.return_value = member
+    try:
+        bot.handle_message("SPACE1", "archive session", "mod@umbc.edu")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Unconfirmed promotion must stop the archive")
+    client.api.memberships.update.assert_called_once_with("SELF", isModerator=True)
+    client.api.memberships.delete.assert_not_called()
+    client.api.rooms.delete.assert_not_called()
+    assert not bot.state.get_session_for_day(1)["archived"]
+
+    def promote(membership_id, isModerator):
+        assert membership_id == "SELF" and isModerator
+        member.isModerator = True
+        return member
+
+    client.api.memberships.update.side_effect = promote
+
     def remove_member(membership_id):
+        assert member.isModerator
         if membership_id == "ADMIN":
             raise RuntimeError("Webex refused to remove the admin")
         memberships.remove(operator)
@@ -398,6 +420,7 @@ def test_archive_session_command():
     bot.handle_message("SPACE1", "archive session", "mod@umbc.edu")
     assert client.api.memberships.delete.call_args_list == [call("OP"), call("ADMIN"), call("ADMIN"), call("ADMIN")]
     assert memberships == [member]
+    assert client.api.memberships.update.call_count == 2  # Retries kept the moderator role.
     client.api.rooms.delete.assert_called_once_with("SPACE1")
     client.send_direct_message.assert_called_once()
     bot.state.read_sessions()

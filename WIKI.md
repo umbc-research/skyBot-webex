@@ -177,7 +177,7 @@ Command: `cancel` — must be sent **from inside** the session space (not from t
 4. Writes `sessions.csv`.
 
 **Archiving:** skyBot does NOT auto-archive cancelled session spaces (decision 2026-08-20).
-Admins send `@skyBot archive session` inside the session space. SkyBot verifies the staff team, the dated session title, and its Webex moderator membership. SkyBot removes every other space membership, including the requesting admin, and checks that only SkyBot remains before archiving. These removals apply only to the session space. If a removal fails, the space stays open and completed removals stay in effect. An admin can rejoin the space and retry. SkyBot sends the result by DM. Archived dates within the tracking window are skipped by weather checks and session creation.
+Admins send `@skyBot archive session` inside the session space. SkyBot verifies the staff team and dated session title, then requests moderator access if needed. If Webex denies promotion, a space moderator must promote SkyBot before an admin retries. SkyBot removes every other space membership, including the requesting admin, and checks that only SkyBot remains before archiving. SkyBot needs its moderator membership to send the archive request. These removals apply only to the session space. If a removal fails, the space stays open and completed removals stay in effect. An admin can rejoin the space and retry. SkyBot sends the result by DM. Archived dates within the tracking window are skipped by weather checks and session creation.
 
 ### Cancellation (automatic — weather)
 - `daily_check` at 12:05: if weather turns bad and `should_cancel` applies (day-of session, or weekend session from Friday on), posts Status: CANCELLED in the space and sets `is_cancelled=True`.
@@ -286,7 +286,7 @@ Require the sender's WebEx account to have admin access.
 | Command | What it does |
 |---|---|
 | `check sessions` | Runs the 12:05 weather and session check on demand for tonight and the next two nights, with the usual session creation, cancellation, and Shift Calling updates |
-| `archive session` | Remove all other members and archive the current dated session space in Observatory-General (Staff) |
+| `archive session` | Request moderator access, remove all other members and archive the current dated session space in Observatory-General (Staff) |
 | `create session YYYY-MM-DD` | Manually creates a session space for today/tomorrow/day after |
 | `trade YYYY-MM-DD SHIFT new_email` | Trades a shift for that night (shift owner, or any admin); updates the roster, space membership, posts announcement |
 | `claim YYYY-MM-DD SHIFT` | Operators and admins can take an open shift for themselves (see below) |

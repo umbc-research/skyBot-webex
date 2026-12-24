@@ -15,9 +15,10 @@ with the bot's Python environment to list legacy spaces, then rerun with `--appl
 move SkyBot-created standalone spaces with their history. Review any spaces listed for
 manual handling. All space moderators must belong to the destination team for a move.
 
-An admin can send `@skyBot archive session` inside the session space. SkyBot must be
-a Webex moderator of that space. It removes every other space member, including the
-requesting admin, then archives the space and sends the admin a DM.
+An admin can send `@skyBot archive session` inside the session space. SkyBot requests
+moderator access if needed. Once Webex confirms access, SkyBot removes everyone else,
+including the requesting admin, and archives the space as its last member. The admin
+receives the result by DM. If Webex denies promotion, ask a space moderator to grant it, then run the command again.
 
 Admins can send `@skyBot leave space` inside an old group space to remove SkyBot from it.
 
