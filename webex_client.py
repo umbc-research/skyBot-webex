@@ -193,6 +193,14 @@ class WebExClient:
 
     # === Membership Operations ===
 
+    def ensure_staff_team_member(self, email: str):
+        """Add an operator to the staff team, preserving any existing team role."""
+        team_id = self.obs_team_id
+        memberships = self.api.team_memberships
+        if any((member.personEmail or "").lower() == email.lower() for member in memberships.list(teamId=team_id)):
+            return
+        memberships.create(teamId=team_id, personEmail=email, isModerator=False)
+
     def leave_space(self, room_id: str):
         """Remove the bot’s own membership from the specified group space."""
         if not self.bot_id:

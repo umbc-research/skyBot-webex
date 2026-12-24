@@ -298,7 +298,7 @@ Require the sender's WebEx account to have admin access.
 | `enable ms` / `disable ms` | Force midnight shifts on or off for every night until `auto ms`; persists to config.csv |
 | `schedule [next\|YYYY-MM-DD] DAY SHIFT USERNAME` | Updates the weekly schedule of this cycle (or the next cycle, or the cycle containing that date); e.g. `schedule next mon ES1 broslin1` |
 | `hours USERNAME YYYY-MM-DD` | DMs the admin a shift breakdown and total for the Sunday–Saturday week containing the date |
-| `operator add USERNAME training\|trained` | Adds an Operator in Training or an Operator using `USERNAME@umbc.edu` |
+| `operator add USERNAME training\|trained` | Adds the operator to the roster and to Observatory-General (Staff) using `USERNAME@umbc.edu`. Repeat to retry team membership at the existing roster level. |
 | `operator level USERNAME training\|trained` | Changes an operator's level |
 | `link session YYYY-MM-DD SPACE_ID` | Re-links the bot to an existing session space (recovery if sessions.csv is out of sync) |
 | `event add\|cancel YYYY-MM-DD HH:MM[-HH:MM] <title>` | Adds or cancels an observatory event (open house, tour, etc.) on the Events space |

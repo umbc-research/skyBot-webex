@@ -29,7 +29,8 @@ in `data/admins.csv` and take effect immediately.
 
 Admins can add someone with `@skyBot operator add username training` and update
 their level with `@skyBot operator level username trained`. SkyBot uses `username@umbc.edu`
-as the email address. The `roster` command lists
+to add the operator to **Observatory-General (Staff)** as a team member. If Webex fails,
+the roster entry is saved. Repeat `operator add` to retry team membership. The `roster` command lists
 Operators and Operators in Training. Each shift pair (ES1/ES2, MS1/MS2, GS1/GS2)
 can have at most one Operator in Training.
 

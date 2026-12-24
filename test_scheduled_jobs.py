@@ -37,6 +37,7 @@ class FakeClient:
         self.sent = []  # (room_id, text)
         self.existing = {}  # space title -> id
         self.members = []  # ("add"|"remove", room_id, email)
+        self.ensure_staff_team_member = Mock()
         self.dms = []  # (email, text)
         self.cards = []  # (room_id, attachments)
 
@@ -1507,6 +1508,44 @@ def test_operator_commands_and_training_pairs():
             assert f.read().splitlines() == ["a,training", "b,trained", "c,trained", "legacy,trained"]
 
 
+def test_operator_team_membership():
+    from webex_client import WebExClient
+
+    with tempfile.TemporaryDirectory() as tmp:
+        bot = _cycle_bot(tmp)
+        webex = WebExClient.__new__(WebExClient)
+        webex.obs_team_id = "STAFF"
+        webex.api = Mock()
+        memberships = webex.api.team_memberships
+        memberships.list.return_value = []
+        bot.client.ensure_staff_team_member = webex.ensure_staff_team_member
+
+        def run(command, sender="mod@umbc.edu"):
+            bot.handle_message("ROOM", command, sender)
+            return bot.client.sent[-1][1]
+
+        run("operator add jane trained", "student@umbc.edu")
+        run("operator add 1 trained")
+        assert not memberships.mock_calls
+        memberships.create.side_effect = RuntimeError("Webex unavailable")
+        assert "retry" in run("operator add Jane training").lower()
+        assert bot._operator_levels() == {"jane@umbc.edu": "training"}
+        memberships.create.assert_called_once_with(teamId="STAFF", personEmail="jane@umbc.edu", isModerator=False)
+
+        memberships.create.side_effect = None
+        assert "Observatory-General (Staff)" in run("operator add jane trained")
+        assert bot._operator_levels()["jane@umbc.edu"] == "training"
+        assert memberships.create.call_count == 2
+        memberships.reset_mock()
+        memberships.list.return_value = [types.SimpleNamespace(personEmail="JACK@umbc.edu")]
+        assert "Observatory-General (Staff)" in run("operator add jack trained")
+        memberships.list.assert_called_once_with(teamId="STAFF")
+        memberships.create.assert_not_called()
+        memberships.reset_mock()
+        run("operator level jane trained")
+        assert not memberships.mock_calls
+
+
 def test_operator_roster_seeds_on_first_startup():
     with tempfile.TemporaryDirectory() as tmp:
         data = os.path.join(tmp, "data")
@@ -1777,6 +1816,7 @@ if __name__ == "__main__":
     test_leave_space_command()
     test_roster_command()
     test_operator_commands_and_training_pairs()
+    test_operator_team_membership()
     test_operator_roster_seeds_on_first_startup()
     test_director_manages_admins()
     test_cycle_calendar()

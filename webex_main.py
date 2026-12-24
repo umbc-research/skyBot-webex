@@ -23,7 +23,7 @@ import dotenv
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from webex_client import WebExClient, normalize_room_id
+from webex_client import STAFF_TEAM, WebExClient, normalize_room_id
 from ai_gateway import AIGateway, GatewayError
 from wiki_pages import PAGES_ROOT, find_excerpts
 from rosters import TRAINED, TRAINING, operator_email, read_operators, save_roster
@@ -538,7 +538,7 @@ class SkyBotWebEx:
                 "- `leave space` - Remove SkyBot from the group space where you send this command\n\n"
                 "**Operators and schedule**\n"
                 "- `hours USERNAME YYYY-MM-DD` - Get a DM with logged shift hours for the Sunday–Saturday week containing that date\n"
-                "- `operator add username training|trained` - Add someone by UMBC username and level\n"
+                "- `operator add username training|trained` - Add someone to the roster and staff team by UMBC username\n"
                 "- `operator level username training|trained` - Change an existing operator's level\n"
                 "- `schedule [next] mon ES1 username` - Change this cycle's weekly schedule, or the next cycle's with `next` (you can also name any date inside a cycle)\n"
                 "- `trade YYYY-MM-DD SHIFT email` - Move any shift to someone else, even if it isn't yours\n"
@@ -696,8 +696,7 @@ class SkyBotWebEx:
                 self.client.send_message(room_id, "Enter a valid UMBC username.", parent_id=parent_id)
                 return
             if previous:
-                self.client.send_message(room_id, "That username is already on the roster.", parent_id=parent_id)
-                return
+                level = previous  # A repeated add retries team membership at the existing level.
         elif previous is None:
             self.client.send_message(room_id, f"{username} is not on the roster.", parent_id=parent_id)
             return
@@ -713,10 +712,23 @@ class SkyBotWebEx:
                 )
                 return
 
-        roster[username] = level
-        save_roster(self.operators_path, roster.items())
-        role = "an Operator in Training" if level == TRAINING else "an Operator"
-        self.client.send_message(room_id, f"{username} is now {role}.", parent_id=parent_id)
+        if adding and previous:
+            reply = f"{username} is already on the roster."
+        else:
+            roster[username] = level
+            save_roster(self.operators_path, roster.items())
+            role = "an Operator in Training" if level == TRAINING else "an Operator"
+            reply = f"{username} is now {role}."
+
+        if adding:
+            try:
+                self.client.ensure_staff_team_member(operator_email(username))
+                reply += f" Team membership confirmed in {STAFF_TEAM}."
+            except Exception:
+                logging.getLogger(__name__).exception("Could not confirm staff team membership for %s", username)
+                reply += (f" SkyBot could not confirm membership in {STAFF_TEAM}. "
+                          f"Retry with `operator add {username} {level}`.")
+        self.client.send_message(room_id, reply, parent_id=parent_id)
 
     def _training_level_conflict(self, email, trainees):
         """Find an upcoming weekly or one-night pairing that a level change would invalidate."""
