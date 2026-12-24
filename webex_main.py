@@ -293,6 +293,9 @@ class SkyBotWebEx:
         elif cmd == 'operator' or cmd.startswith('operator '):
             if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_operator(room_id, cmd, parent_id)
+        elif cmd == 'remove operator' or cmd.startswith('remove operator '):
+            if self._check_admin(person_email, room_id, parent_id):
+                self._cmd_remove_operator(room_id, cmd, parent_id)
         elif cmd == 'check sessions':
             if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_check_sessions(room_id, parent_id)
@@ -539,6 +542,7 @@ class SkyBotWebEx:
                 "**Operators and schedule**\n"
                 "- `hours USERNAME YYYY-MM-DD` - Get a DM with logged shift hours for the Sunday–Saturday week containing that date\n"
                 "- `operator add username training|trained` - Add someone to the roster and staff team by UMBC username\n"
+                "- `remove operator username` - Remove someone from the operator roster and keep their Webex team membership\n"
                 "- `operator level username training|trained` - Change an existing operator's level\n"
                 "- `schedule [next] mon ES1 username` - Change this cycle's weekly schedule, or the next cycle's with `next` (you can also name any date inside a cycle)\n"
                 "- `trade YYYY-MM-DD SHIFT email` - Move any shift to someone else, even if it isn't yours\n"
@@ -728,6 +732,24 @@ class SkyBotWebEx:
                 logging.getLogger(__name__).exception("Could not confirm staff team membership for %s", username)
                 reply += (f" SkyBot could not confirm membership in {STAFF_TEAM}. "
                           f"Retry with `operator add {username} {level}`.")
+        self.client.send_message(room_id, reply, parent_id=parent_id)
+
+    @_with_session_lock
+    def _cmd_remove_operator(self, room_id, cmd, parent_id=None):
+        args = cmd.split()
+        if len(args) != 3 or not UMBC_USERNAME.fullmatch(args[2]) or args[2] in ('0', '1'):
+            self.client.send_message(room_id, "Use `remove operator USERNAME` with a UMBC username.",
+                                     parent_id=parent_id)
+            return
+
+        username = args[2]
+        roster = read_operators(self.operators_path)
+        if username in roster:
+            del roster[username]
+            save_roster(self.operators_path, roster.items())
+            reply = f"Removed {username} from the operator roster."
+        else:
+            reply = f"{username} is not on the roster."
         self.client.send_message(room_id, reply, parent_id=parent_id)
 
     def _training_level_conflict(self, email, trainees):

@@ -1546,6 +1546,33 @@ def test_operator_team_membership():
         assert not memberships.mock_calls
 
 
+def test_remove_operator():
+    with tempfile.TemporaryDirectory() as tmp:
+        bot = _cycle_bot(tmp)
+        with open(bot.operators_path, "w") as f:
+            f.write("legacy,legacy@umbc.edu\nnew,training\n")
+
+        # Record every client call so any team or space membership edit fails the test.
+        client = Mock(wraps=bot.client)
+        bot.client = client
+
+        def run(command, sender="mod@umbc.edu"):
+            client.reset_mock()
+            bot.handle_message("ROOM", command, sender)
+            assert [c[0] for c in client.mock_calls] == ["is_authorized", "send_message"]
+            return client.send_message.call_args.args[1]
+
+        assert "permission" in run("remove operator new", "new@umbc.edu")
+        for command in ("remove operator", "remove operator new legacy", "remove operator new@umbc.edu"):
+            assert "remove operator USERNAME" in run(command)
+        assert set(bot._operator_levels()) == {"legacy@umbc.edu", "new@umbc.edu"}
+        assert "Removed new" in run("skyBot REMOVE OPERATOR New")
+        assert "not on the roster" in run("remove operator new")
+        assert _cycle_bot(tmp)._operator_levels() == {"legacy@umbc.edu": "trained"}
+        assert "Removed legacy" in run("remove operator legacy")
+        assert os.path.isfile(bot.operators_path) and not bot._operator_levels()
+
+
 def test_operator_roster_seeds_on_first_startup():
     with tempfile.TemporaryDirectory() as tmp:
         data = os.path.join(tmp, "data")
@@ -1817,6 +1844,7 @@ if __name__ == "__main__":
     test_roster_command()
     test_operator_commands_and_training_pairs()
     test_operator_team_membership()
+    test_remove_operator()
     test_operator_roster_seeds_on_first_startup()
     test_director_manages_admins()
     test_cycle_calendar()

@@ -34,6 +34,9 @@ the roster entry is saved. Repeat `operator add` to retry team membership. The `
 Operators and Operators in Training. Each shift pair (ES1/ES2, MS1/MS2, GS1/GS2)
 can have at most one Operator in Training.
 
+Admins can use `@skyBot remove operator username` to remove a trained operator or trainee
+from the roster. They keep their Webex team membership and any existing shift assignments.
+
 An admin can send `@skyBot hours h188 2026-12-12` to get a DM listing h188’s completed
 shifts and total handbook hours for December 6–12. Any date in that Sunday–Saturday week
 gives the same report. Hours come from the staffed shift log.

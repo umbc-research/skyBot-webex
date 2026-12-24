@@ -299,6 +299,7 @@ Require the sender's WebEx account to have admin access.
 | `schedule [next\|YYYY-MM-DD] DAY SHIFT USERNAME` | Updates the weekly schedule of this cycle (or the next cycle, or the cycle containing that date); e.g. `schedule next mon ES1 broslin1` |
 | `hours USERNAME YYYY-MM-DD` | DMs the admin a shift breakdown and total for the Sunday–Saturday week containing the date |
 | `operator add USERNAME training\|trained` | Adds the operator to the roster and to Observatory-General (Staff) using `USERNAME@umbc.edu`. Repeat to retry team membership at the existing roster level. |
+| `remove operator USERNAME` | Removes a trained operator or trainee from the roster. They keep their Webex team membership and existing assignments. |
 | `operator level USERNAME training\|trained` | Changes an operator's level |
 | `link session YYYY-MM-DD SPACE_ID` | Re-links the bot to an existing session space (recovery if sessions.csv is out of sync) |
 | `event add\|cancel YYYY-MM-DD HH:MM[-HH:MM] <title>` | Adds or cancels an observatory event (open house, tour, etc.) on the Events space |
@@ -516,7 +517,7 @@ SkyBot creates this git-ignored file on its first startup with the existing entr
 in `data/operators.csv`. The seed needs one UMBC username per row. Both files accept
 an optional level (`training` or `trained`), with `trained` as the default.
 SkyBot derives each email as `username@umbc.edu` and ignores email columns in older
-files. The live roster is saved as `username,level`. Changes made through `operator add` and `operator level`
+files. The live roster is saved as `username,level`. Changes made through `operator add`, `operator level`, and `remove operator`
 are saved immediately and survive restarts. Use `roster` to view the usernames by level.
 
 ### `config.csv`

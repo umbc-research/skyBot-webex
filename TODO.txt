@@ -5,6 +5,7 @@ PROGRESS UPDATE - 2026-12-22
 ----------------------------
   - The Director (proutyr1) can add and remove admins in WebEx. Changes persist
     in data/admins.csv. SkyBot registers a signed webhook on startup.
+  - remove operator USERNAME removes a roster entry and preserves staff team membership.
   - operator add enrolls trained and training operators in Observatory-General (Staff).
   - Unrecognized commands get a short reply pointing to help.
   - Obs AI can send questions to the UMBC LiteLLM gateway from one configured
