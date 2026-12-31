@@ -688,7 +688,7 @@ class SkyBotWebEx:
                         roles.append(f"Operator · {operators[email].capitalize()}")
                     if email in admins:
                         roles.append("Admin")
-                    lines.append(f"- {email.split('@')[0]} — {', '.join(roles) or 'General member'}")
+                    lines.append(f"- {email.split('@')[0]} — {' | '.join(roles) or 'General member'}")
                 msg = "\n".join(lines)
         self._send_listing(room_id, msg, cmd, parent_id)
 
