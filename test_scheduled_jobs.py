@@ -1321,24 +1321,22 @@ def test_issue_reporting():
         room_uuid = str(uuid5(NAMESPACE_URL, "observatory/test/space"))
         room_id = normalize_room_id(room_uuid)
         room_title = "Crew Lounge"
-        posts = {}
         reader = WebExClient.__new__(WebExClient)
         reader.api = Mock()
         reader.api.rooms.get.side_effect = lambda room: types.SimpleNamespace(title=room_title)
-        reader.api.messages.get.side_effect = lambda key: posts[key]
-        bot.client.issue_source = reader.issue_source
+        bot.client.space_title = reader.space_title
 
         def msg_id(label):
             uuid = uuid5(NAMESPACE_URL, "observatory/test/" + label)
             return base64.urlsafe_b64encode(f"ciscospark://us/MESSAGE/{uuid}".encode()).decode().rstrip("=")
 
-        def inbound(mid, text, parent=None, who="observer@umbc.edu"):
+        def inbound(mid, text, parent=None, who="observer@umbc.edu", explicit=True):
             key = msg_id(mid)
-            posts[key] = types.SimpleNamespace(id=key, roomId=room_id, personEmail=who, text=text)
-            bot.handle_message(room_id, "skyBot issue " + text, who, msg_id(parent) if parent else None, key)
+            prefix = "skyBot issue " if explicit else "skyBot "
+            bot.handle_message(room_id, prefix + text, who, msg_id(parent) if parent else None, key)
 
         def model_reply(summary, question, session=False):
-            content = json.dumps({"subject": "Dome shutter stalled", "summary": summary, "question": question,
+            content = json.dumps({"subject": "Dome shutter stalled during closing at the observatory", "summary": summary, "question": question,
                                   "session_related": session})
             return {"choices": [{"message": {"content": content}}]}, {}
 
@@ -1350,36 +1348,47 @@ def test_issue_reporting():
                 patch("issue_reports.requests.post", return_value=response) as post:
             room_title = "Obs Ses 2026-12-31"
             root = msg_id("root")
-            posts[root] = types.SimpleNamespace(id=root, roomId=room_id, personEmail="original@umbc.edu",
-                                               text="The dome shutter stalled. RT_TOKEN=rt-secret")
+            inbound("bare", "", "root")
+            assert "followed by a description" in send.call_args.args[1]
+            ai.assert_not_called()
+            send.reset_mock()
             pages = Path(tmp) / "pages"
             pages.mkdir()
             (pages / "shutter.txt").write_text("The shutter has a west limit switch.")
             with patch("issue_reports.PAGES_ROOT", pages):
-                inbound("M1", "", "root")
+                inbound("M1", "The dome shutter stalled. RT_TOKEN=rt-secret", "root")
             prompt = ai.call_args.args[2]["messages"][-1]["content"]
             assert "The dome shutter stalled." in prompt and "west limit switch" in prompt
             assert send.call_args.kwargs["parent_id"] == root
             assert "Which dome" in send.call_args.args[1]
             post.assert_not_called()
-            inbound("M1", "", "root")
+            inbound("M1", "The dome shutter stalled. RT_TOKEN=rt-secret", "root")
             assert ai.call_count == 1 and send.call_count == 1
             inbound("X", "submit", "root", "other@umbc.edu")
             post.assert_not_called()
             restart()
-            inbound("M2", "West dome, while closing.", "root")
+            inbound("M2", "West dome, while closing.\n<no sound> & no motion.", "root", explicit=False)
+            context = ai.call_args.args[2]["messages"][-1]["content"]
+            assert "The dome shutter stalled." in context and "Which dome" in context and "no motion" in context
             post.assert_not_called()
             inbound("M3", "submit", "root")
             post.assert_called_once()
             payload = post.call_args.kwargs["json"]
             assert payload["Queue"] == "CSST-Observatory"
             body = payload["Content"]
-            assert "Reported by: observer@umbc.edu" in body and "Original poster: original@umbc.edu" in body
-            assert "west dome" in body and "Original post:" in body and "rt-secret" not in body
-            link = "webexteams://im?space=" + room_uuid
-            assert "Space: Obs Ses 2026-12-31 — " + link in body and "Observing session: " + link in body
-            root_uuid = str(uuid5(NAMESPACE_URL, "observatory/test/root"))
-            assert f"Original message: {link}&message={root_uuid}" in body
+            from bs4 import BeautifulSoup
+            html = BeautifulSoup(body, "html.parser")
+            assert payload["ContentType"] == "text/html" and payload["Subject"] == "Dome shutter stalled during closing"
+            assert "Reported by: observer@umbc.edu" in html.get_text()
+            assert "rt-secret" not in body and not html.find("no")
+            transcript = [part.get_text() for part in html.find_all("pre")]
+            assert transcript[1:] == ["skyBot issue The dome shutter stalled. RT_TOKEN=[redacted]",
+                                      "skyBot West dome, while closing.\n<no sound> & no motion."]
+            link = "https://web.webex.com/spaces/" + room_uuid
+            original = link + "?activityId=" + str(uuid5(NAMESPACE_URL, "observatory/test/M1"))
+            assert [tag["href"] for tag in html.find_all("a")] == [link, original]
+            assert payload["RefersTo"] == original
+            reader.api.messages.get.assert_not_called()
             assert post.call_args.kwargs["allow_redirects"] is False
             assert "rt-secret" not in str(ai.call_args_list)
             assert "rt-secret" not in next(bot.issues.directory.glob("*.json")).read_text()
@@ -1425,19 +1434,10 @@ def test_issue_reporting():
             post.assert_called_once()
             inbound("D1", "A separate issue")
             inbound("D2", "cancel", "D1")
+            assert not bot.issues.accepts_update(room_id, msg_id("D1"), "observer@umbc.edu")
             inbound("D3", "submit", "D1")
             post.assert_called_once()
 
-
-        # The root of an unmentioned thread may be unreadable. Keep links and qualified attribution.
-        with patch.object(bot.client, "issue_source", return_value=("Crew Lounge", None)), \
-                patch.object(gateway, "_request", return_value=ready), \
-                patch("issue_reports.requests.post", return_value=response) as post:
-            inbound("U1", "", "UNREADABLE")
-            assert "did not provide its text" in send.call_args.args[1]
-            inbound("U2", "The wheel stopped.\nOriginal poster: Morgan", "UNREADABLE")
-            inbound("U3", "submit", "UNREADABLE")
-            assert "Morgan (identified by observer@umbc.edu)" in post.call_args.kwargs["json"]["Content"]
 
         # A session reported from another space needs the correct session link before submission.
         session_uuid = str(uuid5(NAMESPACE_URL, "observatory/test/other-session"))
@@ -1452,8 +1452,8 @@ def test_issue_reporting():
             post.assert_not_called()
             inbound("S4", "submit", "S1")
             body = post.call_args.kwargs["json"]["Content"]
-            assert f"Observing session: webexteams://im?space={session_uuid}" in body
-            assert f"Space: Crew Lounge — webexteams://im?space={room_uuid}" in body
+            assert f'href="https://web.webex.com/spaces/{session_uuid}">Open observing session' in body
+            assert f'href="https://web.webex.com/spaces/{room_uuid}">Crew Lounge' in body
 
         # Ordinary posts, including ones in the old reporting space, must never start intake.
         with patch.object(bot.issues, "handle") as intake:
@@ -1504,6 +1504,12 @@ def test_webhook_routes_messages_to_the_bot():
 
         # The bot's own messages and non-message events are ignored
         post(event(id="MSG1", personId="BOT"))
+        message.roomType, message.mentionedPeople = "group", []
+        client.bot_id = "BOT"
+        before = len(handled)
+        post(event(id="MSG1"))
+        assert len(handled) == before
+        message.mentionedPeople = ["BOT"]
         message.personId = "BOT"
         post(event(id="MSG1"))
         post({"resource": "rooms", "event": "created", "data": {}})

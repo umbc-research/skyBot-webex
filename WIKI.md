@@ -244,26 +244,24 @@ An unrecognized command gets a short reply pointing to `help`.
 
 ### Issue Reporting
 
-Reply to a problem post with `@skyBot issue` in any space SkyBot can use. A new top-level
-`@skyBot issue DESCRIPTION` starts its own report. In group spaces select the SkyBot mention.
-The person starting the report owns its draft. In the same thread, send `@skyBot issue DETAILS`
-to answer a question or correct the summary. SkyBot reads relevant local DokuWiki excerpts when
-drafting follow-ups. Enter `@skyBot issue submit` to file the displayed summary or
-`@skyBot issue cancel` to discard it. Ordinary posts continue through normal command handling.
+Start a report with `@skyBot issue DESCRIPTION` in any space SkyBot can use. The person who
+sends this message owns the draft. SkyBot uses the details in that command and the reporter’s
+subsequent addressed replies in the same thread. In a group space, select the SkyBot mention
+on every update. The reporter can reply naturally, for example `@skyBot Only the east door is affected.`
+The bot combines these observations with earlier questions and answers and can consult local
+DokuWiki pages. Only `@skyBot issue submit` files the displayed draft. Use `@skyBot issue cancel`
+to discard it.
 
-Each RT ticket in **CSST-Observatory** identifies the filer and the original poster and links
-to the source space and the top-level message Webex identifies as the thread parent. The ticket
-includes the redacted source text when Webex makes it available. For a hidden post, provide the
-details and a line `Original poster: NAME`; RT labels that attribution as supplied by the filer.
-For an issue in an observing-session space, SkyBot includes its session link. From another space
-you can paste a session space link or identify the session as `Obs Ses YYYY-MM-DD`. If a reported
-session cannot be resolved, SkyBot asks for the link before submission.
+RT receives a short subject, summary, reporter attribution, and plain-text copies of the human
+report messages with credentials redacted. The space and the opening command are clickable links.
+When applicable, include the observing session’s link or `Obs Ses YYYY-MM-DD`. In a dated session
+space the source space doubles as the session link. The threaded receipt includes the RT number,
+summary and an Open ticket button.
 
-The threaded Adaptive Card includes the RT number, summary and an Open ticket button.
-Drafts, redacted discussion and receipts survive restarts in `data/issue_reports/`.
-After an interrupted submission, send `@skyBot issue` to look up the unique Webex reference.
-Check RT for that reference if SkyBot reports no match. Send `@skyBot issue submit` to
-retry once you have verified that no ticket exists.
+Drafts and receipts persist in `data/issue_reports/`. New tickets use RT’s `RefersTo` link to
+the opening issue message for recovery after an interrupted submission. SkyBot can also find
+older tickets by their subject reference. Send `@skyBot issue` in the thread to check an
+uncertain result. If no match is found, check RT before sending `@skyBot issue submit` again.
 
 ### Obs AI
 

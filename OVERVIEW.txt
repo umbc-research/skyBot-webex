@@ -6,6 +6,7 @@ ENTRY POINT
 issue_reports.py
   Drafts issues from any Webex thread, consults local wiki pages, and files on issue submit in
   CSST-Observatory with message and space links. Returns a threaded Adaptive Card.
+  Intake starts with issue DESCRIPTION and collects addressed updates from the same reporter and thread.
   data/issue_reports/ stores per-thread drafts, webhook message IDs, and RT receipts.
 
 webex_main.py

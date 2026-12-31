@@ -115,18 +115,8 @@ class WebExClient:
             kwargs["markdown"] = markdown
         return self.api.messages.create(**kwargs).id
 
-    def issue_source(self, room_id, root_id):
-        """Read the space and original post addressed by a threaded issue command."""
-        space = self.api.rooms.get(room_id)
-        try:
-            post = self.get_message(root_id)
-        except ApiError as exc:
-            if exc.status_code in (403, 404):
-                return space.title, None
-            raise
-        if post.roomId != room_id or post.id != root_id:
-            raise ValueError("The original Webex post does not match this thread.")
-        return space.title, post
+    def space_title(self, room_id):
+        return self.api.rooms.get(room_id).title
 
     def get_message(self, message_id: str):
         """Get a message by ID."""

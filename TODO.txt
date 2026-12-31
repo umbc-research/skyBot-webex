@@ -3,6 +3,7 @@ SkyBot WebEx - TODO
 
 PROGRESS UPDATE - 2026-12-31
 ----------------------------
+  - Issue intake requires opening details and collects mentioned replies. Tickets have short subjects, quoted messages and source links.
   - The issue command drafts tickets from Webex posts with wiki-assisted questions. Explicit submission includes source links in CSST-Observatory.
   - ping reports the hostname, system service name, and most recent service start time.
   - All members receive Crew Lounge invitations. Both space IDs come from the server environment.

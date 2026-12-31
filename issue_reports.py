@@ -2,6 +2,7 @@
 
 from dataclasses import asdict, dataclass, field
 import base64
+from html import escape
 import hashlib
 import json
 import logging
@@ -44,19 +45,43 @@ class RequestTracker:
     def __init__(self, token):
         self.headers = {"Authorization": f"token {token}", "Accept": "application/json"}
 
-    def create(self, reference, report, space_link, post_link):
-        source_author = report.original_author or "Unavailable to SkyBot"
-        content = (f"Reported by: {report.reporter} (Webex)\nOriginal poster: {source_author}\n"
-                   f"Space: {report.space_title} — {space_link}\nOriginal message: {post_link}\n\n{report.summary}")
+    def create(self, report, space_link, post_link, opening_id):
+        source_author = report.original_author or report.reporter
+        attribution = f"Reported by: {escape(report.reporter)} (Webex)"
+        if source_author != report.reporter:
+            attribution += f"<br>Original poster: {escape(source_author)}"
+        session = SPACE_LINK.fullmatch(report.session_link)
+        session_url = f"https://web.webex.com/spaces/{session[1].lower()}" if session else None
+        label = "Observing session space" if session_url == space_link else "Space"
+        content = [
+            f"<p>{attribution}</p>",
+            f'<p>{label}: <a href="{escape(space_link)}">{escape(report.space_title)}</a><br>'
+            f'<a href="{escape(post_link)}">Open original message</a></p>',
+        ]
+        if session_url and session_url != space_link:
+            content.append(f'<p><a href="{session_url}">Open observing session</a></p>')
+        content.extend(("<p><strong>Issue summary</strong></p>", f"<pre>{escape(report.summary)}</pre>",
+                        "<p><strong>Original Webex messages</strong></p>"))
         if report.original_text:
-            content += f"\n\nOriginal post:\n{report.original_text}"
-        if report.session_link:
-            content += f"\n\nObserving session: {report.session_link}"
-        content += f"\n\nWebex reference: {reference}"
+            content.append(f"<p>{escape(source_author)}</p><pre>{escape(report.original_text)}</pre>")
+        first_detail = True
+        for turn in report.conversation:
+            if "reporter" not in turn:
+                continue
+            # Earlier drafts stored just the detail following the issue command.
+            same_root = turn.get("message_id") == opening_id
+            if first_detail and "message_id" not in turn and report.original_author == report.reporter:
+                original = re.sub(r"^(?:@?skybot\s+)?issue\s+", "", report.original_text, flags=re.I)
+                same_root = original == turn["reporter"]
+            first_detail = False
+            if same_root and report.original_text:
+                continue
+            message = turn.get("webex_text", turn["reporter"])
+            content.append(f"<p>{escape(report.reporter)}</p><pre>{escape(message)}</pre>")
         response = requests.post(
             RT_SITE + "/REST/2.0/ticket", headers=self.headers, timeout=(5, 30), allow_redirects=False,
-            json={"Queue": RT_QUEUE, "Subject": f"{report.subject} [{reference}]", "ContentType": "text/plain",
-                  "Content": content},
+            json={"Queue": RT_QUEUE, "Subject": report.subject, "ContentType": "text/html",
+                  "RefersTo": post_link, "Content": "\n".join(content)},
         )
         if response.status_code in (400, 401, 403, 404, 422, 429):
             raise RTRejected(f"RT rejected the ticket (HTTP {response.status_code}).")
@@ -68,9 +93,9 @@ class RequestTracker:
             raise ValueError("RT did not return a ticket number")
         return number
 
-    def find(self, reference):
-        # reference is generated locally from the Webex thread ID.
-        query = f"Queue = '{RT_QUEUE}' AND Subject LIKE '[{reference}]'"
+    def find(self, reference, post_link):
+        # Previous releases put the thread reference in the subject.
+        query = f"Queue = '{RT_QUEUE}' AND (RefersTo = '{post_link}' OR Subject LIKE '[{reference}]')"
         response = requests.get(RT_SITE + "/REST/2.0/tickets", params={"query": query},
                                 headers=self.headers, timeout=(5, 30), allow_redirects=False)
         if response.status_code != 200:
@@ -94,6 +119,7 @@ class Report:
     subject: str = ""
     summary: str = ""
     discussed: bool = False
+    opening_message_id: str = ""
     space_title: str = ""
     original_author: str = ""
     original_text: str = ""
@@ -160,7 +186,21 @@ class IssueReports:
         report.session_link = "webexteams://im?space=" + uuid
         report.session_needed = False
 
-    def handle(self, room, message_id, parent, reporter, text, guardrails):
+    def _thread_path(self, room, root):
+        digest = hashlib.sha256(f"{room}/{root}".encode()).hexdigest()
+        return self.directory / (digest + ".json")
+
+    def accepts_update(self, room, parent, reporter):
+        """An ordinary addressed reply belongs only to its owner's open draft."""
+        if not parent:
+            return False
+        try:
+            state = json.loads(self._thread_path(room, parent).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return False
+        return state["phase"] == "open" and state["reporter"].casefold() == reporter.casefold()
+
+    def handle(self, room, message_id, parent, reporter, text, guardrails, webex_text, explicit):
         root = parent or message_id
         def reply(message, attachments=None):
             sent = self.client.send_message(room, message, parent_id=root, attachments=attachments)
@@ -171,46 +211,35 @@ class IssueReports:
             reply("Issue reporting is awaiting RT or AI configuration. Ask an admin to check SkyBot.")
             return
 
-        digest = hashlib.sha256(f"{room}/{root}".encode()).hexdigest()
-        reference = "SkyBot-" + digest[:24]
-        path = self.directory / (digest + ".json")
-        command = text.strip().casefold()
+        path = self._thread_path(room, root)
+        reference = "SkyBot-" + path.stem[:24]  # Recovery for tickets created by older versions.
+        command = text.strip().casefold() if explicit else ""
         with self.lock:
             self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             try:
                 report = Report(**json.loads(path.read_text(encoding="utf-8")))
             except FileNotFoundError:
-                if command in ("submit", "cancel") or (not parent and not text):
-                    reply("There is no issue draft here. Reply to the problem post with @skyBot issue, "
-                          "or start a new post with @skyBot issue DESCRIPTION.")
+                if not explicit or not text or command in ("submit", "cancel"):
+                    reply("Start an issue with @skyBot issue followed by a description of what happened.")
                     return
-                report = Report(reporter)
-            if not report.space_title:
-                title, post = self.client.issue_source(room, root)
-                report.space_title = title or "Webex space"
-                if post:
-                    report.original_author = post.personEmail or ""
-                    report.original_text = self.gateway.redact(post.text or "")
-                elif not parent:
-                    report.original_author = reporter
-                    report.original_text = self.gateway.redact(text)
+                title = self.client.space_title(room)
+                report = Report(reporter, opening_message_id=message_id, space_title=title or "Webex space",
+                                original_author=reporter, original_text=self.gateway.redact(webex_text))
                 if SESSION_TITLE.fullmatch(report.space_title):
                     report.session_link = "webexteams://im?space=" + webex_uuid(room, "ROOM")
-                elif parent and report.original_text:
-                    self._session_reference(report.original_text, report)
             if reporter.casefold() != report.reporter.casefold():
-                reply("The original reporter can add details to this report. Start a new post for a separate issue.")
+                reply("The person who opened this report can update it. Start a new post for a separate issue.")
                 return
             if message_id in report.seen:
                 return
+            opening_id = report.opening_message_id or root
+            space_link = "https://web.webex.com/spaces/" + webex_uuid(room, "ROOM")
+            post_link = space_link + "?activityId=" + webex_uuid(opening_id, "MESSAGE")
             report.seen.append(message_id)
             if report.phase == "open" and text and command not in ("cancel", "submit"):
                 detail = self.gateway.redact(text)
-                if not report.original_author:
-                    author = re.search(r"^Original poster:[ \t]*([^\n]+)", detail, re.I | re.M)
-                    if author and author[1].strip():
-                        report.original_author = f"{author[1].strip()} (identified by {reporter})"
-                report.conversation.append({"reporter": detail})
+                report.conversation.append({"reporter": detail, "message_id": message_id,
+                                            "webex_text": self.gateway.redact(webex_text)})
                 report.subject = report.summary = ""  # A correction supersedes the prior draft.
             report.save(path)
 
@@ -222,9 +251,9 @@ class IssueReports:
                 return
             if report.phase in ("filing", "unconfirmed"):
                 try:
-                    report.number = self.rt.find(reference) or ""
+                    report.number = self.rt.find(reference, post_link) or ""
                 except (requests.RequestException, ValueError, TypeError, KeyError):
-                    reply(f"Could not verify the RT result. Ask an admin to check {reference} in RT.")
+                    reply(f"Could not verify the RT result. Ask an admin to check the ticket for {post_link} in RT.")
                     return
                 if report.number:
                     report.phase = "filed"
@@ -232,7 +261,7 @@ class IssueReports:
                 elif command != "submit" or report.phase != "unconfirmed":
                     report.phase = "unconfirmed"
                     report.save(path)
-                    reply(f"RT has not confirmed a ticket. Check RT for {reference}. If no ticket exists, "
+                    reply(f"RT has not confirmed a ticket. Check RT for the original Webex message link {post_link}. If no ticket exists, "
                           "reply here with @skyBot issue submit to try again.")
                     return
             if report.phase == "filed":
@@ -245,29 +274,25 @@ class IssueReports:
                 reply("Issue report cancelled.")
                 return
             if command != "submit" or not report.discussed or not report.summary:
-                self._discuss(report, path, text, guardrails, reply)
-                return
-            if not report.original_author:
-                reply("Before filing, reply with @skyBot issue Original poster: NAME so RT credits the source.")
+                self._discuss(report, path, text if command != "submit" else "", guardrails, reply)
                 return
             if report.session_needed and not report.session_link:
                 reply("Which observing session was affected? Reply with @skyBot issue followed by its Webex "
                       "space link or Obs Ses YYYY-MM-DD. For a correction, use @skyBot issue no session.")
                 return
 
-            space_link = "webexteams://im?space=" + webex_uuid(room, "ROOM")
-            post_link = space_link + "&message=" + webex_uuid(root, "MESSAGE")
+            report.subject = " ".join(report.subject.split()[:5])[:60].rstrip()
             report.phase = "filing"
             report.save(path)
             try:
-                report.number = self.rt.create(reference, report, space_link, post_link)
+                report.number = self.rt.create(report, space_link, post_link, opening_id)
             except RTRejected as error:
                 report.phase = "open"
                 report.save(path)
                 reply(f"{error} After it’s resolved, reply here with @skyBot issue submit.")
                 return
             except (requests.RequestException, ValueError):
-                reply(f"RT did not confirm creation. Reply with @skyBot issue to look up {reference}.")
+                reply("RT did not confirm creation. Reply with @skyBot issue to check for the ticket linked to the original message.")
                 return
             report.phase = "filed"
             report.save(path)
@@ -275,15 +300,19 @@ class IssueReports:
 
     def _discuss(self, report, path, text, guardrails, reply):
         if not report.original_text and not report.conversation:
-            reply("I can link to that post, but Webex did not provide its text. "
-                  "Reply with @skyBot issue, describe what happened, and include a line “Original poster: NAME”.")
+            reply("What problem should the ticket describe? Reply here with @skyBot issue and a short description.")
             return
         # Resolve the latest reporter-provided reference before showing the revised draft.
-        if text and text.casefold() != "submit":
+        if text:
             self._session_reference(text, report)
             report.save(path)
         try:
-            context = [{"original_post": report.original_text}] + report.conversation
+            context = [{"original_post": report.original_text}]
+            for turn in report.conversation:
+                if report.opening_message_id and turn.get("message_id") == report.opening_message_id:
+                    continue
+                speaker = "reporter" if "reporter" in turn else "skybot"
+                context.append({speaker: turn[speaker]})
             recent = [turn["reporter"] for turn in report.conversation if "reporter" in turn][-2:]
             excerpts = find_excerpts(Path(PAGES_ROOT), " ".join([report.original_text, *recent]))
             subject, summary, question, session_related = self.gateway.issue_draft(context, guardrails, excerpts)
@@ -294,8 +323,6 @@ class IssueReports:
         if session_related and not report.session_link and text.casefold().strip().rstrip(".") != "no session":
             report.session_needed = True
         prompt = f"Draft: {summary}"
-        if not report.original_author:
-            prompt += "\nWebex did not provide the author. Include a line “Original poster: NAME” in your next update."
         if question:
             prompt += "\n" + question
         if report.session_link:
@@ -303,7 +330,7 @@ class IssueReports:
         else:
             prompt += ("\nThis report needs its session link." if report.session_needed else
                        "\nIf this happened during a session, include its link or observing date.")
-        prompt += ("\nReply with @skyBot issue DETAILS to update the draft, @skyBot issue submit to file, "
+        prompt += ("\nMention @skyBot in each thread reply so I can read your updates. Use @skyBot issue submit to file, "
                    "or @skyBot issue cancel to discard.")
         reply(prompt)
         report.conversation.append({"skybot": prompt})

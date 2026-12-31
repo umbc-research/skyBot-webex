@@ -77,6 +77,8 @@ def webhook_handler():
         message = _bot.client.get_message(event_data.get('id'))
         if _bot.client.is_from_bot(message.personId):
             return jsonify({'status': 'ignored', 'reason': 'Message from bot'})
+        if getattr(message, 'roomType', None) == 'group' and _bot.client.bot_id not in (message.mentionedPeople or []):
+            return jsonify({'status': 'ignored', 'reason': 'SkyBot was not mentioned'})
         if not message.personEmail or not message.roomId:
             return jsonify({'status': 'ignored', 'reason': 'Message identity unavailable'})
 

@@ -94,21 +94,21 @@ gives the same report. Hours come from the staffed shift log.
 
 ## Issue Reporting
 
-In any Webex space where SkyBot participates, **reply to the problem post** with `@skyBot issue`.
-You can also start a new post with `@skyBot issue DESCRIPTION`. SkyBot drafts the report in the
-thread and can consult the observatory wiki to ask a more useful follow-up question.
+Start with a description in the message that mentions SkyBot, for example
+`@skyBot issue The east mirror door doesn’t move when I click Open Mirrors.`
+SkyBot replies in the thread and can consult the observatory wiki to ask a follow-up.
+**Mention SkyBot in every update** so Webex delivers it. You can answer in ordinary language.
 
-| Reply in that thread | What happens |
+| In the report thread | What happens |
 |---|---|
-| `@skyBot issue The shutter stopped halfway through closing.` | SkyBot updates the draft with your details. |
-| `@skyBot issue submit` | Files the displayed draft in **CSST-Observatory** and replies with the RT number, summary and ticket link on a card. |
+| `@skyBot No sound or movement, and no error message.` | SkyBot remembers this detail alongside the opening description and updates the draft. |
+| `@skyBot issue submit` | Files the displayed draft in **CSST-Observatory** and posts a card with the RT number and summary. |
 | `@skyBot issue cancel` | Discards the draft before filing. |
 
-The ticket credits the original poster and identifies who filed it. It includes links to the
-original Webex message and space, the available source text, and the observing-session link when applicable.
-In a dated session space, SkyBot picks up that link automatically. For a session reported elsewhere, give SkyBot
-the session space link or `Obs Ses YYYY-MM-DD`. If Webex hides the original post, SkyBot asks you to describe
-it and identify the author. Original Webex links remain subject to the reader's Webex access.
+The ticket includes a short subject, the reporter's original messages in plain text, and links to
+the opening issue message and its space. In a dated session space, the space link identifies
+the observing session. For a session reported elsewhere, include the session link or `Obs Ses YYYY-MM-DD`.
+Drafts survive a SkyBot restart. Use a separate thread for each issue.
 
 **Server setup.** Set `RT_TOKEN` in the service’s `.env` to a token with create and read access in
 CSST-Observatory. The feature reuses `GATEWAY`, `APIKEY`, `AI_MODEL`, and `genai/guardrails.md`.

@@ -225,12 +225,16 @@ class SkyBotWebEx:
         if parts and parts[0].lower() in ('skybot', '@skybot'):
             message = parts[1] if len(parts) == 2 else 'help'
         parts = message.split(maxsplit=1)
-        if parts and parts[0].casefold() == "issue":
+        explicit_issue = bool(parts and parts[0].casefold() == "issue")
+        if explicit_issue or (parent_id and message_id and self.issues.accepts_update(room_id, parent_id, person_email)):
             if not message_id or self.client.is_blocked_room(room_id):
                 return
             try:
-                self.issues.handle(room_id, message_id, parent_id, person_email,
-                                   parts[1] if len(parts) == 2 else "", self._guardrails())
+                details = message
+                if explicit_issue:
+                    details = parts[1] if len(parts) == 2 else ""
+                self.issues.handle(room_id, message_id, parent_id, person_email, details,
+                                   self._guardrails(), message_text, explicit_issue)
             except Exception:
                 logging.getLogger(__name__).exception("Issue reporting failed for message %s", message_id)
                 self.client.send_message(room_id, "Issue reporting was interrupted. Reply here with @skyBot issue "
@@ -633,7 +637,7 @@ class SkyBotWebEx:
                 "**How to use it**\n"
                 "In a group space, @mention skyBot and then type a command, like `@skyBot sessions`. "
                 "In a direct message, just type the command.\n\n"
-                "Reply to a post with `@skyBot issue` to draft an RT ticket. Use `issue DETAILS` to clarify, then `issue submit` or `issue cancel` in the same thread.\n\n"
+                "Start with `@skyBot issue DESCRIPTION`. Mention @skyBot on every update in its thread. Finish with `@skyBot issue submit` or `@skyBot issue cancel`.\n\n"
                 "**Check the weather**\n"
                 "- `details` - Cloud cover for tonight and the next two nights\n"
                 "- `details today` - Tonight only\n"
