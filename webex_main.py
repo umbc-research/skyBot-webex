@@ -49,6 +49,7 @@ TIMESHEETS_TITLE = "TIMESHEETS DUE"
 SESSION_LOCK = Lock()
 AI_TRANSCRIPT_LOCK = Lock()
 DIRECTOR_EMAIL = "proutyr1@umbc.edu"
+MEMBER_EMAIL = re.compile(r"[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+")
 UMBC_USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
 SHIFT_NAMES = ['ES1', 'ES2', 'MS1', 'MS2', 'GS1', 'GS2']
 SHIFT_LOG_HEADER = ['date', 'shift', 'operator', 'weather_call', 'outcome', 'missed']
@@ -107,6 +108,7 @@ class SkyBotWebEx:
 
         # Configuration
         self.ms_mode = 'auto'  # 'auto' follows the handbook calendar (shifts.py); 'on'/'off' are manual overrides
+        self.removals_path = os.path.join(WEBEX_DIR, "data/member_removals.csv")
         self.external_path = os.path.join(WEBEX_DIR, "data/external_members.csv")
         self.admins_path = os.path.join(WEBEX_DIR, "data/admins.csv")
         self.admins = self._load_admins()
@@ -293,9 +295,12 @@ class SkyBotWebEx:
         elif cmd == 'hours' or cmd.startswith('hours '):
             if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_hours(room_id, cmd, person_email, parent_id)
+        elif cmd == 'permissions true-up':
+            if self._check_admin(person_email, room_id, parent_id):
+                self._cmd_true_up(room_id, parent_id)
         elif cmd == 'member' or cmd.startswith(('member ', 'external ')):
             if self._check_admin(person_email, room_id, parent_id):
-                self._cmd_member(room_id, cmd, parent_id)
+                self._cmd_member(room_id, cmd, person_email, parent_id)
         elif cmd == 'operator' or cmd.startswith('operator '):
             if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_operator(room_id, cmd, parent_id)
@@ -543,8 +548,12 @@ class SkyBotWebEx:
                 "- `archive session` - Get moderator access, remove everyone else from this Obs Ses space, then archive it\n"
                 "- `leave space` - Remove SkyBot from the group space where you send this command\n\n"
                 "**Team membership**\n"
+                "- `permissions true-up` - Restore missing roster space access and report any invitations that still need attention\n"
                 "- `member add username` - Add a general member to General, Events, Training, and Obs AI\n"
-                "- `external add email` - Add a guest to General and existing observing-session spaces. Guests can read and post.\n\n"
+                "- `external add email` - Add a guest to General and existing observing-session spaces. Guests can read and post.\n"
+                "- `external remove email` - Remove a registered guest from the team, their guest spaces, and SkyBot roles\n"
+                "- `member remove username|email` - Remove a teammate from the team, roster-managed spaces, and SkyBot roles\n"
+                "- Only the Director can fully remove an admin. The Director is protected.\n\n"
                 "**Operators and schedule**\n"
                 "- `hours USERNAME YYYY-MM-DD` - Get a DM with logged shift hours for the Sunday–Saturday week containing that date\n"
                 "- `operator add username training|trained` - Add an operator to the roster, staff team, and operator spaces\n"
@@ -676,6 +685,9 @@ class SkyBotWebEx:
                         roles.append("Admin")
                     lines.append(f"- {email.split('@')[0]} — {', '.join(roles) or 'General member'}")
                 msg = "\n".join(lines)
+        self._send_listing(room_id, msg, cmd, parent_id)
+
+    def _send_listing(self, room_id, msg, cmd, parent_id):
         if len(msg.encode("utf-8")) > 7000:
             with TemporaryDirectory() as tmp:
                 path = Path(tmp) / f"{cmd}.txt"
@@ -688,14 +700,86 @@ class SkyBotWebEx:
         return [("Events", self.events_space_id), ("Training", self.training_space_id),
                 ("Obs AI", self.ai_space_id)]
 
+    def _removal_states(self):
+        try:
+            with open(self.removals_path, newline="") as f:
+                return dict(csv.reader(f))
+        except FileNotFoundError:
+            return {}
+
+    def _set_removal_state(self, email, state):
+        states = self._removal_states()
+        if states.get(email) == state:
+            return
+        if state is None:
+            del states[email]
+        else:
+            states[email] = state
+        save_roster(self.removals_path, states.items())
+
+    def _operator_spaces(self):
+        return self._general_spaces() + [("Shift Calling", self.shift_calling_space_id),
+                                        ("Shift Trading", self.shift_trading_space_id)]
+
     @_with_session_lock
-    def _cmd_member(self, room_id: str, cmd: str, parent_id: str = None):
+    def _cmd_true_up(self, room_id, parent_id):
+        members = self.client.staff_member_emails()
+        operators = self._operator_levels()
+        guests = self._external_sessions()
+        sessions = self.client.staff_session_spaces() if guests else {}
+        failures = []
+        added = 0
+        pending_removals = {e for e, state in self._removal_states().items() if state != "removed"}
+        people = (members | operators.keys() | guests.keys()) - pending_removals
+        for email in sorted(people):
+            if email not in members:
+                try:
+                    self.client.ensure_staff_team_member(email)
+                except Exception:
+                    logging.exception("True-up could not confirm staff team membership for %s", email)
+                    failures.append(f"{email.split('@')[0]} — staff team")
+                    continue
+            if email in operators:
+                spaces = self._operator_spaces()
+            elif email in guests:
+                spaces = []
+            else:
+                spaces = self._general_spaces()
+            if email in guests:
+                spaces += [(sessions[r], r) for r in guests[email] if r in sessions]
+            _, pending, invitations = self._ensure_spaces(email, spaces)
+            added += invitations
+            if pending:
+                failures.append(f"{email.split('@')[0]} — {', '.join(pending)}")
+        reply = f"Checked {len(people)} people. Added {added} missing space memberships."
+        if failures:
+            reply += "\nStill needed:\n" + "\n".join(failures)
+        else:
+            reply += " All required memberships confirmed."
+        if pending_removals:
+            names = sorted(e.split('@')[0] for e in pending_removals)
+            reply += "\nSkipped pending removals: " + ", ".join(names)
+        self._send_listing(room_id, reply, "permissions", parent_id)
+
+    @_with_session_lock
+    def _cmd_member(self, room_id: str, cmd: str, sender: str, parent_id: str = None):
         args = cmd.split()
         external = args[0] == 'external'
         usage = "external add EMAIL" if external else "member add USERNAME"
-        if len(args) != 3 or args[1] != "add":
-            reply = f"Use `{usage}`."
-        elif external and not re.fullmatch(r"[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+", args[2]):
+        remove_usage = "external remove EMAIL" if external else "member remove USERNAME|EMAIL"
+        if len(args) != 3 or args[1] not in ("add", "remove"):
+            reply = f"Use `{usage}` or `{remove_usage}`."
+        elif args[1] == "remove":
+            target = args[2]
+            if not external and UMBC_USERNAME.fullmatch(target):
+                target = operator_email(target)
+            if not MEMBER_EMAIL.fullmatch(target):
+                reply = f"Use `{remove_usage}`."
+            elif target == DIRECTOR_EMAIL:
+                reply = "The Director is protected from removal."
+            else:
+                reply = self._remove_member(target, external, sender)
+        elif external and not MEMBER_EMAIL.fullmatch(args[2]):
             reply = "Enter the guest’s full Webex email address."
         elif not external and not UMBC_USERNAME.fullmatch(args[2]):
             reply = "Enter a valid UMBC username."
@@ -713,6 +797,52 @@ class SkyBotWebEx:
                 spaces = self._general_spaces()
             reply = self._join_spaces(email, spaces, f"Retry with `{usage}` for the same person.")
         self.client.send_message(room_id, reply, parent_id=parent_id)
+
+    def _remove_member(self, email, external, sender):
+        guests = self._external_sessions()
+        username = email.split('@')[0]
+        state = self._removal_states().get(email)
+        if external and email not in guests and state != "pending_guest":
+            return f"{username} is not registered as an external member."
+        if email in self.admins and sender.lower() != DIRECTOR_EMAIL:
+            return "Only the Director can remove an admin from the team."
+
+        operators = read_operators(self.operators_path)
+        is_operator = operator_email(username) == email and username in operators
+        if (state in (None, "removed") and email not in guests and not is_operator and email not in self.admins
+                and email not in self.client.staff_member_emails()):
+            return f"{username} is not on the staff team or a SkyBot roster."
+
+        self._set_removal_state(email, "pending_guest" if external else "pending_member")
+        sessions = self.client.staff_session_spaces()
+        if external and not is_operator:
+            spaces = [(sessions[r], r) for r in guests.get(email, []) if r in sessions]
+        else:
+            spaces = self._operator_spaces() + [(title, room) for room, title in sessions.items()]
+        pending = []
+        for name, space_id in spaces:
+            if space_id and not self.client.remove_person_from_space(space_id, email):
+                pending.append(name)
+        if pending:
+            return f"Still needed for {username}: {', '.join(pending)}. Retry the same removal command."
+
+        # Keep the roster entries until Webex succeeds so the command can be retried.
+        self.client.remove_staff_team_member(email)
+        if is_operator:
+            del operators[username]
+            save_roster(self.operators_path, operators.items())
+        if email in self.admins:
+            admins = set(self.admins) - {email}
+            save_roster(self.admins_path, ((address,) for address in admins - {DIRECTOR_EMAIL}))
+            self.admins = sorted(admins)
+        if email in guests:
+            del guests[email]
+            save_roster(self.external_path, ((guest, *ids) for guest, ids in guests.items()))
+        self._set_removal_state(email, "removed")
+        reply = f"Removed {username} from the staff team, roster-managed spaces, and SkyBot roles."
+        if is_operator or email in self.permanent_space_members:
+            reply += " Review existing shift assignments and permanent session invitations."
+        return reply
 
     @_with_session_lock
     def _cmd_admin(self, room_id: str, cmd: str, person_email: str, parent_id: str = None):
@@ -805,8 +935,7 @@ class SkyBotWebEx:
             reply = f"{username} is now {role}."
 
         if adding:
-            spaces = self._general_spaces() + [("Shift Calling", self.shift_calling_space_id),
-                                               ("Shift Trading", self.shift_trading_space_id)]
+            spaces = self._operator_spaces()
             reply += " " + self._join_spaces(operator_email(username), spaces,
                                              f"Retry with `operator add {username} {level}`.")
         self.client.send_message(room_id, reply, parent_id=parent_id)
@@ -818,23 +947,30 @@ class SkyBotWebEx:
             logging.getLogger(__name__).exception("Could not confirm staff team membership for %s", email)
             return f"SkyBot could not confirm membership in {STAFF_TEAM}. {retry}"
 
+        self._set_removal_state(email, None)
+        confirmed, pending, _ = self._ensure_spaces(email, spaces)
+        reply = f"Joined {STAFF_TEAM}. Confirmed spaces: {', '.join(confirmed)}."
+        if pending:
+            reply += f" Still needed: {', '.join(pending)}. {retry}"
+        return reply
+
+    def _ensure_spaces(self, email, spaces):
         # Webex adds every team member to its General space.
         confirmed = ["General"]
         pending = []
+        added = 0
         for name, room_id in spaces:
             if not room_id:
                 pending.append(f"{name} (space ID missing)")
                 continue
             try:
-                self.client.ensure_space_member(room_id, email)
+                if self.client.ensure_space_member(room_id, email):
+                    added += 1
                 confirmed.append(name)
             except Exception:
                 logging.getLogger(__name__).exception("Could not confirm %s membership for %s", name, email)
                 pending.append(name)
-        reply = f"Joined {STAFF_TEAM}. Confirmed spaces: {', '.join(confirmed)}."
-        if pending:
-            reply += f" Still needed: {', '.join(pending)}. {retry}"
-        return reply
+        return confirmed, pending, added
 
     def _cmd_remove_operator(self, room_id, args, parent_id=None):
         if len(args) != 3 or not UMBC_USERNAME.fullmatch(args[2]) or args[2] in ('0', '1'):
@@ -843,6 +979,9 @@ class SkyBotWebEx:
             return
 
         username = args[2]
+        if operator_email(username) == DIRECTOR_EMAIL:
+            self.client.send_message(room_id, "The Director is protected from removal.", parent_id=parent_id)
+            return
         roster = read_operators(self.operators_path)
         if username in roster:
             del roster[username]
@@ -1444,6 +1583,8 @@ class SkyBotWebEx:
             e for e in self.permanent_space_members if e not in operator_emails
         ]
 
+        removals = self._removal_states()
+        member_emails = [email for email in member_emails if email.lower() not in removals]
         space_id = self.session_manager.create_session_space(
             date=obs_date,
             operator_message=operator_message,

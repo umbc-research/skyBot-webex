@@ -3,6 +3,8 @@ SkyBot WebEx - TODO
 
 PROGRESS UPDATE - 2026-12-31
 ----------------------------
+  - Add admin commands for full guest and team removal and for repairing missing space access.
+    Protect the Director on all roster removal paths.
   - roster lists the staff team. operators, admins, and external show role-specific lists.
   - General members join General, Events, Training, and Obs AI.
   - External members join General and current observing rooms. Later rooms receive no automatic invites.

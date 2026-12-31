@@ -100,6 +100,10 @@ data/operators.csv
   row. An optional second column sets the level, which defaults to trained.
 
 Team roster commands
+  permissions true-up repairs roster-based access to Webex spaces and reports remaining failures.
+  external remove EMAIL and member remove USERNAME|EMAIL revoke team, managed space and role
+  memberships. Only the Director can remove another admin. The Director is protected.
+  data/member_removals.csv tracks unfinished removals and prevents stale session invitations.
   roster lists current Observatory-General (Staff) members by username and role.
   operators lists telescope crew by level, admins lists bot admins, and external lists guests.
   member add USERNAME enrolls a general member in General, Events, Training, and Obs AI.

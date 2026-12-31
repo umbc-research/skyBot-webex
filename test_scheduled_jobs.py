@@ -127,6 +127,7 @@ def make_bot(today, clear):
     bot.ai_space_id = None
     bot.ai_gateway = None
     bot.overrides_path = os.path.join(tempfile.mkdtemp(), "shift_overrides.csv")
+    bot.removals_path = os.path.join(tempfile.mkdtemp(), "member_removals.csv")
     bot.external_path = os.path.join(tempfile.mkdtemp(), "external_members.csv")
     bot.operators_path = os.path.join(tempfile.mkdtemp(), "operators.csv")
     bot.shift_overrides = {}
@@ -743,7 +744,7 @@ def test_help_messages():
     assert "https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md" in general, "wiki link"
     for cmd in ("`details`", "`graph`", "`sessions`", "`roster`", "`operators`", "`admins`", "`external`", "`claim ", "`trade ", "`ping`", "`help admins`"):
         assert cmd in general, cmd
-    admin_only = ("member add", "external add", "admin add", "admin remove", "check sessions", "create session", "cancel", "uncancel",
+    admin_only = ("member remove", "external remove", "permissions true-up", "member add", "external add", "admin add", "admin remove", "check sessions", "create session", "cancel", "uncancel",
                   "archive session", "leave space", "hours", "operator add", "operator remove", "operator level",
                   "schedule [next]", "auto ms", "enable ms", "disable ms", "event add", "event cancel", "link session")
     for cmd in admin_only:
@@ -752,6 +753,7 @@ def test_help_messages():
     for cmd in ("`check sessions`", "`cancel`", "`schedule ", "`auto ms`", "`enable ms`", "`event add", "`link session", "`leave space`",
                 "`admin add username`", "`admin remove username`"):
         assert cmd in admins, cmd
+    assert all(cmd in admins for cmd in ("member remove", "external remove", "permissions true-up"))
     assert admins.index("`operator add username training|trained`") < admins.index("`operator remove username`")
     assert all(len(t.encode()) < 7000 for t in (general, admins)), "must fit in one WebEx message"
 
@@ -1661,6 +1663,127 @@ def test_member_onboarding_and_directory():
     bot.client.send_message.assert_called_once()
 
 
+def test_member_removal_and_director_protection():
+    from webex_client import WebExClient
+
+    bot = make_bot(WED, clear=True)
+    bot.admins = ["mod@umbc.edu", webex_main.DIRECTOR_EMAIL]
+    bot.client.staff_session_spaces = Mock(return_value={"GUESTROOM": "Guest session", "LATER": "Later session"})
+    webex = WebExClient.__new__(WebExClient)
+    webex.api = Mock()
+    webex.obs_team_id = "STAFF"
+    webex.bot_id = "BOT"
+    webex.blocked_team_ids = set()
+    bot.client.remove_staff_team_member = webex.remove_staff_team_member
+    bot.client.remove_person_from_space = webex.remove_person_from_space
+    bot.client.staff_member_emails = webex.staff_member_emails
+    guests = [("guest@example.org", "GUESTROOM"), ("other@example.org",)]
+    webex_main.save_roster(bot.external_path, guests)
+    team = webex.api.team_memberships
+    rooms = webex.api.memberships
+
+    def member(email, identifier, room=None, team_id="STAFF"):
+        return types.SimpleNamespace(id=identifier, teamId=team_id, roomId=room, personId=identifier,
+                                     personEmail=email)
+
+    guest = member("GUEST@example.org", "GUEST")
+    manual = member("manual@umbc.edu", "MANUAL")
+    director = member(webex_main.DIRECTOR_EMAIL, "DIRECTOR")
+    team.list.return_value = [guest, director, manual, member("guest@example.org", "OTHER", team_id="OTHER")]
+    rooms.list.return_value = [member("guest@example.org", "GUEST-ROOM", "GUESTROOM"),
+                               member(webex_main.DIRECTOR_EMAIL, "DIR-ROOM", "GUESTROOM"),
+                               member("guest@example.org", "WRONG-ROOM", "LATER")]
+    def run(cmd, sender="mod@umbc.edu"):
+        bot.handle_message("ROOM", cmd, sender)
+        return bot.client.sent[-1][1]
+
+    for cmd in ("member remove PROUTYR1", "member remove ProutyR1@umbc.edu",
+                "external remove PROUTYR1@UMBC.EDU", "operator remove proutyr1"):
+        assert "protected" in run(cmd, webex_main.DIRECTOR_EMAIL)
+    assert "permission" in run("external remove guest@example.org", "visitor@example.org")
+    assert "not registered" in run("external remove manual@umbc.edu")
+    assert not webex.api.mock_calls
+    rooms.delete.side_effect = RuntimeError("needs permission")
+    assert "Retry" in run("external remove guest@example.org")
+    assert "guest@example.org" in bot._external_sessions()
+    assert "Skipped pending removals: guest" in run("permissions true-up")
+    assert all(call.args[-1] != "guest@example.org" for call in bot.client.ensure_space_member.call_args_list)
+    team.delete.assert_not_called()
+    rooms.delete.side_effect = None
+    rooms.delete.reset_mock()
+    assert "Removed guest" in run("external remove guest@example.org")
+    assert bot._external_sessions() == {"other@example.org": []}
+    rooms.delete.assert_called_once_with("GUEST-ROOM")
+    team.delete.assert_called_once_with("GUEST")
+    assert "not registered" in run("external remove guest@example.org")
+    rooms.list.return_value = []
+    assert "Removed manual" in run("member remove manual")
+    assert team.delete.call_args.args == ("MANUAL",)
+
+    bot.admins_path = os.path.join(tempfile.mkdtemp(), "admins.csv")
+    bot.admins.append("guestadmin@example.org")
+    webex_main.save_roster(bot.operators_path, [("guestadmin", "trained"), ("mod", "trained")])
+    assert "Only the Director" in run("member remove mod")
+    assert "Only the Director" in run("member remove guestadmin@example.org")
+    assert "Removed guestadmin" in run("member remove guestadmin@example.org", webex_main.DIRECTOR_EMAIL)
+    assert "guestadmin@umbc.edu" in bot._operator_levels()  # distinct identity, same username
+    assert "Removed mod" in run("member remove mod", webex_main.DIRECTOR_EMAIL)
+    assert "mod@umbc.edu" not in bot._load_admins() and "mod@umbc.edu" not in bot._operator_levels()
+    assert bot.admins == [webex_main.DIRECTOR_EMAIL]
+    assert bot._removal_states()["mod@umbc.edu"] == "removed"
+
+    # Even a stale schedule or permanent-invitation setting cannot re-invite this person.
+    from session_manager import SessionManager
+    bot.session_manager = SessionManager(bot.client)
+    bot.client.create_space = Mock(return_value="NEW-SESSION")
+    bot.permanent_space_members = ["mod@umbc.edu"]
+    bot.sr = types.SimpleNamespace(getSchedule=lambda day: [("ES1", "mod@umbc.edu")] + [("X", "1")] * 5)
+    del bot._create_session_thread
+    bot._create_session_thread(1, _current_wc)
+    assert ("add", "NEW-SESSION", "mod@umbc.edu") not in bot.client.members
+    assert "Confirmed spaces" in run("member add mod", webex_main.DIRECTOR_EMAIL)
+    assert "mod@umbc.edu" not in bot._removal_states()
+
+
+def test_permissions_true_up():
+    bot = make_bot(WED, clear=True)
+    bot.admins = ["mod@umbc.edu"]
+    client = bot.client
+    client.staff_member_emails = Mock(return_value={"member@umbc.edu", "guest@example.org"})
+    client.staff_session_spaces = Mock(return_value={"ORIGINAL": "Obs Ses 2026-07-01", "NEW": "Obs Ses 2026-07-02"})
+    bot.ai_space_id, bot.events_space_id, bot.training_space_id = "AI", "EVENTS", "TRAINING"
+    bot.shift_calling_space_id, bot.shift_trading_space_id = "CALL", "TRADE"
+    webex_main.save_roster(bot.operators_path, [("op", "trained")])
+    webex_main.save_roster(bot.external_path, [("guest@example.org", "ORIGINAL"), ("op@umbc.edu", "ORIGINAL")])
+    joined = set()
+    denied = {("TRADE", "op@umbc.edu")}
+
+    def ensure(room, email):
+        pair = room, email
+        if pair in denied:
+            raise PermissionError("space moderator required")
+        if pair in joined:
+            return False
+        joined.add(pair)
+        return True
+
+    client.ensure_space_member = ensure
+    def run(sender):
+        bot.handle_message("ROOM", "permissions true-up", sender)
+        return client.sent[-1][1]
+
+    assert "permission" in run("student@umbc.edu")
+    client.staff_member_emails.assert_not_called()
+    assert "op — Shift Trading" in run("mod@umbc.edu")
+    client.ensure_staff_team_member.assert_called_once_with("op@umbc.edu")
+    assert {r for r, e in joined if e == "member@umbc.edu"} == {"EVENTS", "TRAINING", "AI"}
+    assert {r for r, e in joined if e == "guest@example.org"} == {"ORIGINAL"}
+    assert {r for r, e in joined if e == "op@umbc.edu"} == {"EVENTS", "TRAINING", "AI", "CALL", "ORIGINAL"}
+    denied.clear()
+    assert "Added 1 missing" in run("mod@umbc.edu")
+    assert "Added 0 missing" in run("mod@umbc.edu")
+
+
 def test_remove_operator():
     with tempfile.TemporaryDirectory() as tmp:
         bot = _cycle_bot(tmp)
@@ -1961,6 +2084,8 @@ if __name__ == "__main__":
     test_operator_team_membership()
     test_operator_space_memberships()
     test_member_onboarding_and_directory()
+    test_member_removal_and_director_protection()
+    test_permissions_true_up()
     test_remove_operator()
     test_operator_roster_seeds_on_first_startup()
     test_director_manages_admins()

@@ -301,6 +301,9 @@ Require the sender's WebEx account to have admin access.
 | `enable ms` / `disable ms` | Force midnight shifts on or off for every night until `auto ms`; persists to config.csv |
 | `schedule [next\|YYYY-MM-DD] DAY SHIFT USERNAME` | Updates the weekly schedule of this cycle (or the next cycle, or the cycle containing that date); e.g. `schedule next mon ES1 broslin1` |
 | `hours USERNAME YYYY-MM-DD` | DMs the admin a shift breakdown and total for the Sunday–Saturday week containing the date |
+| `permissions true-up` | Checks the live team, operator roster and guest list. Restores missing memberships, preserves existing access and reports failures by username and space. |
+| `external remove EMAIL` | Fully removes a registered guest, including their original guest rooms still visible to SkyBot. |
+| `member remove USERNAME` or `member remove EMAIL` | Fully removes a teammate, including someone added directly in Webex. Revokes the staff team membership, configured roster spaces, visible observing sessions, and all SkyBot roles. |
 | `member add USERNAME` | Adds the UMBC user to the staff team and General, Events, Training, and Obs AI. Repeat to retry missing invitations. |
 | `external add EMAIL` | Adds the guest to the staff team, General, and existing observing-session spaces. Guests can post. Retries use the rooms from the first add. Future sessions receive no automatic guest invitations. |
 | `operator add USERNAME training\|trained` | Adds the operator to the roster and to Observatory-General (Staff) using `USERNAME@umbc.edu`. Joining includes General. SkyBot also invites them to Obs AI, Events, Shift Calling, Shift Trading, and Training. Repeat to retry missing memberships at the existing roster level. |
@@ -529,6 +532,17 @@ SkyBot saves each guest's email and the IDs of their original observing spaces i
 `data/external_members.csv`. The session list includes existing rooms named `Obs Ses YYYY-MM-DD`
 in the staff team that SkyBot can see. Repeating the add retries memberships for the original rooms
 that are still open. A successful add grants ordinary posting access.
+
+Only the Director can fully remove another admin. Roster removals protect the Director.
+Use `operator remove` or `admin remove` for a role change while someone stays on the team.
+Full removals process spaces first, then the team and saved roles. A failure can leave partial changes.
+Retry the same removal command after checking the Webex error. Review remaining scheduled shifts
+and permanent session invitations separately. `permissions true-up` repairs access according to current
+rosters, including only the original visible session rooms for a guest. It preserves extra access and
+Webex moderator roles. SkyBot records pending and completed removals in the git-ignored
+`data/member_removals.csv`. True-up skips pending removals. A prior shift assignment or permanent
+invitation cannot automatically add the person to a newly created session after removal.
+Use a roster add command to enroll a returning teammate.
 
 ### `data/operator_roster.csv`
 

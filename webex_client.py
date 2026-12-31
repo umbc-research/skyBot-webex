@@ -212,13 +212,25 @@ class WebExClient:
             return
         memberships.create(teamId=team_id, personEmail=email, isModerator=False)
 
-    def ensure_space_member(self, room_id: str, email: str):
+    def remove_staff_team_member(self, email: str):
+        """Revoke only the matching membership in the configured staff team."""
+        team_id = self.obs_team_id
+        memberships = self.api.team_memberships
+        for member in list(memberships.list(teamId=team_id)):
+            if member.teamId == team_id and (member.personEmail or "").lower() == email.lower():
+                if member.personId == self.bot_id:
+                    raise ValueError("SkyBot cannot remove itself with a roster command.")
+                memberships.delete(member.id)
+
+    def ensure_space_member(self, room_id: str, email: str) -> bool:
         """Keep an existing membership or invite the person to this space."""
         if self.is_blocked_room(room_id):
             raise ValueError("SkyBot cannot invite members to a blocked team.")
         memberships = self.api.memberships
-        if not any(memberships.list(roomId=room_id, personEmail=email)):
-            memberships.create(roomId=room_id, personEmail=email)
+        if any(memberships.list(roomId=room_id, personEmail=email)):
+            return False
+        memberships.create(roomId=room_id, personEmail=email)
+        return True
 
     def leave_space(self, room_id: str):
         """Remove the bot’s own membership from the specified group space."""
@@ -257,9 +269,14 @@ class WebExClient:
     def remove_person_from_space(self, room_id: str, email: str) -> bool:
         """Remove a person from a space."""
         try:
-            memberships = self.api.memberships.list(roomId=room_id, personEmail=email)
+            if self.is_blocked_room(room_id):
+                raise ValueError("SkyBot cannot remove members from a blocked team.")
+            memberships = list(self.api.memberships.list(roomId=room_id, personEmail=email))
             for membership in memberships:
-                self.api.memberships.delete(membership.id)
+                if membership.roomId == room_id and (membership.personEmail or "").lower() == email.lower():
+                    if membership.personId == self.bot_id:
+                        raise ValueError("SkyBot cannot remove itself with a roster command.")
+                    self.api.memberships.delete(membership.id)
             return True
         except Exception as e:
             print(f"Failed to remove {email} from space: {e}")

@@ -43,6 +43,11 @@ level, `admins` for bot admins, or `external` for guests.
 | `operator add USERNAME training\|trained` | General, Events, Training, Obs AI, Shift Calling, Shift Trading |
 | `external add EMAIL` | General and the existing observing-session spaces in the staff team when first added |
 
+To repair missing access after a permission or configuration change, send `@skyBot permissions true-up`
+as an admin. It checks current team members and the saved operator and guest lists, applies the
+invitations above, and replies once with the number of space memberships added and any failures.
+A guest who is also an operator gets both sets of invitations.
+
 Guests can read and post. SkyBot remembers which session spaces existed when the guest was added.
 A retry uses those same rooms. Later sessions receive no automatic guest invitations.
 Shift eligibility comes from the operator and admin lists.
@@ -56,6 +61,16 @@ configured IDs. SkyBot must have permission to invite people to each space. The 
 confirmed spaces and any still needed. Repeat `operator add` to retry at the saved roster level. The `operators` command lists
 Operators and Operators in Training. Each shift pair (ES1/ES2, MS1/MS2, GS1/GS2)
 can have at most one Operator in Training.
+
+### Removing a teammate
+
+Use `@skyBot external remove EMAIL` for a registered guest or `@skyBot member remove USERNAME`
+for any UMBC teammate. The latter also accepts a full Webex email. These commands remove staff team
+membership, access to roster-managed spaces and any SkyBot roles. If an invitation or removal fails,
+the reply identifies the space to check. Repeat the same command after correcting Webex permissions.
+Only the Director can fully remove another admin. Roster removal commands protect `proutyr1`.
+Review future shift assignments and `PERMANENT_SPACE_MEMBERS` when someone leaves. SkyBot skips
+automatic session invitations for that person until you onboard them again. True-up skips pending removals.
 
 Admins can use `@skyBot operator remove username` to remove a trained operator or trainee
 from the roster. They keep their Webex team membership and any existing shift assignments.
