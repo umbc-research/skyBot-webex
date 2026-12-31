@@ -32,6 +32,7 @@ from wiki_pages import PAGES_ROOT, find_excerpts
 from rosters import OPERATOR_LEVELS, TRAINEE, operator_email, read_operators, save_roster
 from session_manager import SessionManager, SessionStateManager
 from events_manager import EventsManager
+from issue_reports import IssueReports, RequestTracker
 from webhook_server import app, set_bot
 
 # Store directories
@@ -126,14 +127,17 @@ class SkyBotWebEx:
         self.ai_gateway = None
         gateway = os.getenv("GATEWAY", "").strip()
         api_key = os.getenv("APIKEY", "").strip()
-        if self.ai_space_id and gateway and api_key:
+        rt_token = os.getenv("RT_TOKEN", "").strip()
+        if (self.ai_space_id or rt_token) and gateway and api_key:
             try:
                 self.ai_gateway = AIGateway(
-                    gateway, api_key, os.getenv("AI_MODEL", "").strip(), webex_token=webex_token
+                    gateway, api_key, os.getenv("AI_MODEL", "").strip(), webex_token=webex_token, rt_token=rt_token
                 )
             except ValueError:
                 logging.getLogger(__name__).warning("Obs AI requires an HTTPS GATEWAY base URL.")
 
+        self.issues = IssueReports(Path(WEBEX_DIR) / "data" / "issue_reports", self.client, self.ai_gateway,
+                                   RequestTracker(rt_token) if rt_token else None)
         self.events = EventsManager(self.client, self.events_space_id)
 
         # Schedule coordinator email (for uncancel notifications)
@@ -202,7 +206,8 @@ class SkyBotWebEx:
         room_id: str,
         message_text: str,
         person_email: str,
-        parent_id: str = None
+        parent_id: str = None,
+        message_id: str = None,
     ):
         """
         Handle an incoming message.
@@ -217,10 +222,21 @@ class SkyBotWebEx:
         # "ping" instead of "skybot ping". Strip the "skybot" prefix if present.
         message = message_text.strip()
         parts = message.split(maxsplit=1)
-        if parts and parts[0].lower() == 'skybot':
+        if parts and parts[0].lower() in ('skybot', '@skybot'):
             message = parts[1] if len(parts) == 2 else 'help'
-        # Preserve the original prompt or announcement and keep its body out of the service log.
         parts = message.split(maxsplit=1)
+        if parts and parts[0].casefold() == "issue":
+            if not message_id or self.client.is_blocked_room(room_id):
+                return
+            try:
+                self.issues.handle(room_id, message_id, parent_id, person_email,
+                                   parts[1] if len(parts) == 2 else "", self._guardrails())
+            except Exception:
+                logging.getLogger(__name__).exception("Issue reporting failed for message %s", message_id)
+                self.client.send_message(room_id, "Issue reporting was interrupted. Reply here with @skyBot issue "
+                                         "to resume your draft or check the ticket status.", parent_id=parent_id or message_id)
+            return
+        # Preserve the original prompt or announcement and keep its body out of the service log.
         if parts and parts[0].lower() in ('ask', '@operators'):
             cmd, raw = parts[0].lower(), parts[1] if len(parts) == 2 else ''
         else:
@@ -355,6 +371,17 @@ class SkyBotWebEx:
 
     # === Command Implementations ===
 
+    @staticmethod
+    def _guardrails():
+        guardrails_path = Path(WEBEX_DIR).resolve() / "genai" / "guardrails.md"
+        try:
+            guardrails = ""
+            if guardrails_path.resolve(strict=True) == guardrails_path:
+                guardrails = guardrails_path.read_text(encoding="utf-8").strip()
+        except (OSError, RuntimeError, UnicodeError):
+            guardrails = ""
+        return guardrails
+
     def _cmd_ask(self, room_id, prompt, person_email, parent_id=None):
         """Send a prompt only from the configured Obs AI space."""
         if not self.ai_space_id or normalize_room_id(room_id) != self.ai_space_id:
@@ -372,13 +399,7 @@ class SkyBotWebEx:
             self._cmd_ask_usage(room_id, parent_id)
             return
 
-        guardrails_path = Path(WEBEX_DIR).resolve() / "genai" / "guardrails.md"
-        try:
-            guardrails = ""
-            if guardrails_path.resolve(strict=True) == guardrails_path:
-                guardrails = guardrails_path.read_text(encoding="utf-8").strip()
-        except (OSError, RuntimeError, UnicodeError):
-            guardrails = ""
+        guardrails = self._guardrails()
         if not guardrails:
             self.client.send_message(room_id, "Obs AI is awaiting guardrails configuration.", parent_id=parent_id)
             return
@@ -612,6 +633,7 @@ class SkyBotWebEx:
                 "**How to use it**\n"
                 "In a group space, @mention skyBot and then type a command, like `@skyBot sessions`. "
                 "In a direct message, just type the command.\n\n"
+                "Reply to a post with `@skyBot issue` to draft an RT ticket. Use `issue DETAILS` to clarify, then `issue submit` or `issue cancel` in the same thread.\n\n"
                 "**Check the weather**\n"
                 "- `details` - Cloud cover for tonight and the next two nights\n"
                 "- `details today` - Tonight only\n"

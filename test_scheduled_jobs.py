@@ -1290,6 +1290,177 @@ def test_config_created_on_first_run():
         webex_main.WEBEX_DIR = real_dir
 
 
+def test_issue_reporting():
+    """Exercise threaded intake through the dispatcher, with offline Webex, AI and RT."""
+    from pathlib import Path
+    import requests
+    from issue_reports import IssueReports
+    from uuid import NAMESPACE_URL, uuid5
+    from webex_client import normalize_room_id, WebExClient
+    import base64
+
+    FakeDate._today = WED
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "data").mkdir()
+        (Path(tmp) / "genai").mkdir()
+        (Path(tmp) / "genai" / "guardrails.md").write_text("Use clear language.")
+        env = {"OBS_AI_SPACE": "", "RT_TOKEN": "rt-secret",
+               "GATEWAY": "https://gateway.example.edu", "APIKEY": "ai-secret", "AI_MODEL": "model"}
+        with patch.object(webex_main, "WEBEX_DIR", tmp), patch.dict(os.environ, env), \
+                patch.object(webex_main, "WebExClient", return_value=FakeClient()):
+            bot = SkyBotWebEx()
+            guardrails = bot._guardrails()
+        bot._guardrails = lambda: guardrails
+        assert bot.ai_gateway is not None
+        gateway, rt = bot.ai_gateway, bot.issues.rt
+        def restart():
+            bot.issues = IssueReports(Path(tmp) / "data" / "issue_reports", bot.client, gateway, rt)
+        restart()
+        send = bot.client.send_message = Mock(return_value="bot-reply")
+
+        room_uuid = str(uuid5(NAMESPACE_URL, "observatory/test/space"))
+        room_id = normalize_room_id(room_uuid)
+        room_title = "Crew Lounge"
+        posts = {}
+        reader = WebExClient.__new__(WebExClient)
+        reader.api = Mock()
+        reader.api.rooms.get.side_effect = lambda room: types.SimpleNamespace(title=room_title)
+        reader.api.messages.get.side_effect = lambda key: posts[key]
+        bot.client.issue_source = reader.issue_source
+
+        def msg_id(label):
+            uuid = uuid5(NAMESPACE_URL, "observatory/test/" + label)
+            return base64.urlsafe_b64encode(f"ciscospark://us/MESSAGE/{uuid}".encode()).decode().rstrip("=")
+
+        def inbound(mid, text, parent=None, who="observer@umbc.edu"):
+            key = msg_id(mid)
+            posts[key] = types.SimpleNamespace(id=key, roomId=room_id, personEmail=who, text=text)
+            bot.handle_message(room_id, "skyBot issue " + text, who, msg_id(parent) if parent else None, key)
+
+        def model_reply(summary, question, session=False):
+            content = json.dumps({"subject": "Dome shutter stalled", "summary": summary, "question": question,
+                                  "session_related": session})
+            return {"choices": [{"message": {"content": content}}]}, {}
+
+        first = model_reply("The dome shutter stalled.", "Which dome was affected?")
+        ready = model_reply("The west dome shutter stalled during closing.", "")
+        response = Mock(status_code=201)
+        response.json.return_value = {"id": "12345", "type": "ticket"}
+        with patch.object(gateway, "_request", side_effect=[first, ready]) as ai, \
+                patch("issue_reports.requests.post", return_value=response) as post:
+            room_title = "Obs Ses 2026-12-31"
+            root = msg_id("root")
+            posts[root] = types.SimpleNamespace(id=root, roomId=room_id, personEmail="original@umbc.edu",
+                                               text="The dome shutter stalled. RT_TOKEN=rt-secret")
+            pages = Path(tmp) / "pages"
+            pages.mkdir()
+            (pages / "shutter.txt").write_text("The shutter has a west limit switch.")
+            with patch("issue_reports.PAGES_ROOT", pages):
+                inbound("M1", "", "root")
+            prompt = ai.call_args.args[2]["messages"][-1]["content"]
+            assert "The dome shutter stalled." in prompt and "west limit switch" in prompt
+            assert send.call_args.kwargs["parent_id"] == root
+            assert "Which dome" in send.call_args.args[1]
+            post.assert_not_called()
+            inbound("M1", "", "root")
+            assert ai.call_count == 1 and send.call_count == 1
+            inbound("X", "submit", "root", "other@umbc.edu")
+            post.assert_not_called()
+            restart()
+            inbound("M2", "West dome, while closing.", "root")
+            post.assert_not_called()
+            inbound("M3", "submit", "root")
+            post.assert_called_once()
+            payload = post.call_args.kwargs["json"]
+            assert payload["Queue"] == "CSST-Observatory"
+            body = payload["Content"]
+            assert "Reported by: observer@umbc.edu" in body and "Original poster: original@umbc.edu" in body
+            assert "west dome" in body and "Original post:" in body and "rt-secret" not in body
+            link = "webexteams://im?space=" + room_uuid
+            assert "Space: Obs Ses 2026-12-31 — " + link in body and "Observing session: " + link in body
+            root_uuid = str(uuid5(NAMESPACE_URL, "observatory/test/root"))
+            assert f"Original message: {link}&message={root_uuid}" in body
+            assert post.call_args.kwargs["allow_redirects"] is False
+            assert "rt-secret" not in str(ai.call_args_list)
+            assert "rt-secret" not in next(bot.issues.directory.glob("*.json")).read_text()
+            assert send.call_args.kwargs["parent_id"] == root
+            card = send.call_args.kwargs["attachments"][0]["content"]
+            assert "RT #12345" in card["body"][0]["text"] and "west dome" in card["body"][1]["text"]
+            assert card["actions"][0]["url"].endswith("?id=12345")
+            restart()
+            inbound("M3", "submit", "root")
+            inbound("M4", "submit", "root")
+            post.assert_called_once()
+            room_title = "Crew Lounge"
+
+        # If RT accepted the ticket but its response was lost, reconcile by thread reference.
+        with patch.object(gateway, "_request", return_value=ready), \
+                patch("issue_reports.requests.post", side_effect=requests.Timeout) as post, \
+                patch("issue_reports.requests.get") as search:
+            inbound("R1", "Dome shutter stalled")
+            post.assert_not_called()
+            inbound("R2", "submit", "R1")
+            assert "did not confirm" in send.call_args.args[1]
+            restart()
+            search.return_value.status_code = 200
+            search.return_value.json.return_value = {"items": []}
+            inbound("R3", "submit", "R1")
+            assert "If no ticket exists" in send.call_args.args[1]
+            search.return_value.json.return_value = {"items": [{"id": "456"}]}
+            inbound("R4", "submit", "R1")
+            assert "RT #456" in send.call_args.args[1]
+            post.assert_called_once()
+            assert "SkyBot-" in search.call_args.kwargs["params"]["query"]
+
+        # A Webex error after filing can retry the receipt without a second RT write.
+        with patch.object(gateway, "_request", return_value=ready), \
+                patch("issue_reports.requests.post", return_value=response) as post:
+            inbound("C1", "A detailed issue")
+            send.side_effect = [RuntimeError("Webex unavailable"), "error-reply"]
+            inbound("C2", "submit", "C1")
+            send.side_effect = None
+            restart()
+            inbound("C3", "submit", "C1")
+            assert send.call_args.kwargs["parent_id"] == msg_id("C1") and "RT #12345" in send.call_args.args[1]
+            post.assert_called_once()
+            inbound("D1", "A separate issue")
+            inbound("D2", "cancel", "D1")
+            inbound("D3", "submit", "D1")
+            post.assert_called_once()
+
+
+        # The root of an unmentioned thread may be unreadable. Keep links and qualified attribution.
+        with patch.object(bot.client, "issue_source", return_value=("Crew Lounge", None)), \
+                patch.object(gateway, "_request", return_value=ready), \
+                patch("issue_reports.requests.post", return_value=response) as post:
+            inbound("U1", "", "UNREADABLE")
+            assert "did not provide its text" in send.call_args.args[1]
+            inbound("U2", "The wheel stopped.\nOriginal poster: Morgan", "UNREADABLE")
+            inbound("U3", "submit", "UNREADABLE")
+            assert "Morgan (identified by observer@umbc.edu)" in post.call_args.kwargs["json"]["Content"]
+
+        # A session reported from another space needs the correct session link before submission.
+        session_uuid = str(uuid5(NAMESPACE_URL, "observatory/test/other-session"))
+        bot.client.staff_session_spaces = Mock(return_value={normalize_room_id(session_uuid): "Obs Ses 2026-12-30"})
+        with patch.object(gateway, "_request", return_value=model_reply("A session issue.", "", True)), \
+                patch("issue_reports.requests.post", return_value=response) as post:
+            inbound("S1", "This happened during an observing session.")
+            inbound("S2", "submit", "S1")
+            post.assert_not_called()
+            assert "Which observing session" in send.call_args.args[1]
+            inbound("S3", "Obs Ses 2026-12-30", "S1")
+            post.assert_not_called()
+            inbound("S4", "submit", "S1")
+            body = post.call_args.kwargs["json"]["Content"]
+            assert f"Observing session: webexteams://im?space={session_uuid}" in body
+            assert f"Space: Crew Lounge — webexteams://im?space={room_uuid}" in body
+
+        # Ordinary posts, including ones in the old reporting space, must never start intake.
+        with patch.object(bot.issues, "handle") as intake:
+            bot.handle_message(room_id, "skyBot ping", "observer@umbc.edu", None, msg_id("ping"))
+            intake.assert_not_called()
+
+
 def test_webhook_routes_messages_to_the_bot():
     import webhook_server
 
@@ -1329,7 +1500,7 @@ def test_webhook_routes_messages_to_the_bot():
 
         r = post(payload)
         assert r.status_code == 200 and r.get_json()["status"] == "ok"
-        assert handled == [dict(room_id="ROOM", message_text="skyBot ping", person_email="a@umbc.edu", parent_id="PARENT")]
+        assert handled == [dict(room_id="ROOM", message_id="MSG1", message_text="skyBot ping", person_email="a@umbc.edu", parent_id="PARENT")]
 
         # The bot's own messages and non-message events are ignored
         post(event(id="MSG1", personId="BOT"))
@@ -2216,6 +2387,7 @@ if __name__ == "__main__":
     test_no_holding_both_shifts_of_a_pair()
     test_weekly_schedule_pair_check()
     test_config_created_on_first_run()
+    test_issue_reporting()
     test_webhook_routes_messages_to_the_bot()
     test_events_commands_and_timesheets_reminder()
     test_google_calendar_link_encoding()

@@ -242,6 +242,29 @@ All general commands work from any space the bot is in.
 
 An unrecognized command gets a short reply pointing to `help`.
 
+### Issue Reporting
+
+Reply to a problem post with `@skyBot issue` in any space SkyBot can use. A new top-level
+`@skyBot issue DESCRIPTION` starts its own report. In group spaces select the SkyBot mention.
+The person starting the report owns its draft. In the same thread, send `@skyBot issue DETAILS`
+to answer a question or correct the summary. SkyBot reads relevant local DokuWiki excerpts when
+drafting follow-ups. Enter `@skyBot issue submit` to file the displayed summary or
+`@skyBot issue cancel` to discard it. Ordinary posts continue through normal command handling.
+
+Each RT ticket in **CSST-Observatory** identifies the filer and the original poster and links
+to the source space and the top-level message Webex identifies as the thread parent. The ticket
+includes the redacted source text when Webex makes it available. For a hidden post, provide the
+details and a line `Original poster: NAME`; RT labels that attribution as supplied by the filer.
+For an issue in an observing-session space, SkyBot includes its session link. From another space
+you can paste a session space link or identify the session as `Obs Ses YYYY-MM-DD`. If a reported
+session cannot be resolved, SkyBot asks for the link before submission.
+
+The threaded Adaptive Card includes the RT number, summary and an Open ticket button.
+Drafts, redacted discussion and receipts survive restarts in `data/issue_reports/`.
+After an interrupted submission, send `@skyBot issue` to look up the unique Webex reference.
+Check RT for that reference if SkyBot reports no match. Send `@skyBot issue submit` to
+retry once you have verified that no ticket exists.
+
 ### Obs AI
 
 In **Obs AI**, send `@skyBot ask QUESTION` to ask the UMBC AI gateway. SkyBot checks
@@ -480,6 +503,7 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | `WEBEX_CREW_LOUNGE_SPACE_ID` | Crew Lounge space for all members. Accepts a bare UUID or API space ID. |
 | `WEBEX_OBSERVING_PLANS_SPACE_ID` | Observing Plans space for operators, admins, and external members. Accepts a bare UUID or API space ID. |
 | `WEBEX_TRAINING_SPACE_ID` | Training space for general members and operators. Use `list_spaces.py` to find the ID. |
+| `RT_TOKEN` | RT API token with create and read access in CSST-Observatory. Set this in the service environment. |
 | `OBS_AI_SPACE` | Exact WebEx space ID allowed to use `ask`. Use `list_spaces.py` after adding SkyBot to Obs AI |
 | `GATEWAY` | HTTPS base URL for the LiteLLM gateway, for example `https://gateway.aws.genai.umbc.edu` |
 | `APIKEY` | Gateway API key, kept in the server's `.env` |

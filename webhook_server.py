@@ -86,6 +86,7 @@ def webhook_handler():
             target=_run_command,
             kwargs=dict(
                 room_id=message.roomId,
+                message_id=event_data.get('id'),
                 message_text=message.text or '',
                 person_email=message.personEmail,
                 parent_id=getattr(message, 'parentId', None),

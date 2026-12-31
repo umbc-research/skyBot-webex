@@ -3,6 +3,7 @@ SkyBot WebEx - TODO
 
 PROGRESS UPDATE - 2026-12-31
 ----------------------------
+  - The issue command drafts tickets from Webex posts with wiki-assisted questions. Explicit submission includes source links in CSST-Observatory.
   - ping reports the hostname, system service name, and most recent service start time.
   - All members receive Crew Lounge invitations. Both space IDs come from the server environment.
   - Operators, admins and registered guests receive Observing Plans invitations on add or permissions true-up.

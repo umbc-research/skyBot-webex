@@ -92,6 +92,28 @@ An admin can send `@skyBot hours h188 2026-12-12` to get a DM listing h188’s c
 shifts and total handbook hours for December 6–12. Any date in that Sunday–Saturday week
 gives the same report. Hours come from the staffed shift log.
 
+## Issue Reporting
+
+In any Webex space where SkyBot participates, **reply to the problem post** with `@skyBot issue`.
+You can also start a new post with `@skyBot issue DESCRIPTION`. SkyBot drafts the report in the
+thread and can consult the observatory wiki to ask a more useful follow-up question.
+
+| Reply in that thread | What happens |
+|---|---|
+| `@skyBot issue The shutter stopped halfway through closing.` | SkyBot updates the draft with your details. |
+| `@skyBot issue submit` | Files the displayed draft in **CSST-Observatory** and replies with the RT number, summary and ticket link on a card. |
+| `@skyBot issue cancel` | Discards the draft before filing. |
+
+The ticket credits the original poster and identifies who filed it. It includes links to the
+original Webex message and space, the available source text, and the observing-session link when applicable.
+In a dated session space, SkyBot picks up that link automatically. For a session reported elsewhere, give SkyBot
+the session space link or `Obs Ses YYYY-MM-DD`. If Webex hides the original post, SkyBot asks you to describe
+it and identify the author. Original Webex links remain subject to the reader's Webex access.
+
+**Server setup.** Set `RT_TOKEN` in the service’s `.env` to a token with create and read access in
+CSST-Observatory. The feature reuses `GATEWAY`, `APIKEY`, `AI_MODEL`, and `genai/guardrails.md`.
+Restart `skybot` after deploying.
+
 ## Obs AI
 
 1. Add SkyBot to the **Obs AI** WebEx space. Use the UUID after `space=` in its WebEx link,

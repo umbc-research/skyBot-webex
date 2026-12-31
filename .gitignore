@@ -19,6 +19,7 @@ data/admins.csv
 data/external_members.csv
 data/member_removals.csv
 data/obs_ai.jsonl
+data/issue_reports/
 data/schedules/
 genai/guardrails.md
 

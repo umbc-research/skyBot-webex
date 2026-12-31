@@ -3,6 +3,11 @@ SkyBot WebEx - File Overview
 
 ENTRY POINT
 -----------
+issue_reports.py
+  Drafts issues from any Webex thread, consults local wiki pages, and files on issue submit in
+  CSST-Observatory with message and space links. Returns a threaded Adaptive Card.
+  data/issue_reports/ stores per-thread drafts, webhook message IDs, and RT receipts.
+
 webex_main.py
   ping shows the hostname, skybot.service, and systemd’s main-process start time.
   Main bot logic. Contains the SkyBotWebEx class with all command handlers (_cmd_*)
