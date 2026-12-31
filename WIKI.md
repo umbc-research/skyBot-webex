@@ -232,7 +232,10 @@ Y2lzY29zcGFyazov...,2026-06-29,1,0,0   ← day 1 (today)
 | `details today` | Same but only tonight |
 | `details extended` | Cloud cover 18:00–10:00 (includes morning hours) |
 | `schedule` / `schedule next` / `schedule YYYY-MM-DD` | Shows the weekly schedule for this cycle, the next cycle, or the cycle containing that date, as a grid of usernames (MS columns only while midnight shifts run), plus one-night changes from `claim`/`trade`/`drop`. Anyone can run it; only this cycle and the next can be shown |
-| `roster` | Lists the usernames of Admins, Operators, and Operators in Training (anyone can run it) |
+| `roster` | Everyone on the live Observatory-General (Staff) team, once per account. Each username has its roles alongside it. |
+| `operators` | Telescope operators grouped into trained operators and operators in training. |
+| `admins` | People with permission to manage SkyBot. |
+| `external` | Guests on the staff team registered with `external add`. |
 | `sessions` | Lists session status (GO/Cancelled/Pending/None) for today + next 3 days |
 
 All general commands work from any space the bot is in.
@@ -298,6 +301,8 @@ Require the sender's WebEx account to have admin access.
 | `enable ms` / `disable ms` | Force midnight shifts on or off for every night until `auto ms`; persists to config.csv |
 | `schedule [next\|YYYY-MM-DD] DAY SHIFT USERNAME` | Updates the weekly schedule of this cycle (or the next cycle, or the cycle containing that date); e.g. `schedule next mon ES1 broslin1` |
 | `hours USERNAME YYYY-MM-DD` | DMs the admin a shift breakdown and total for the Sunday–Saturday week containing the date |
+| `member add USERNAME` | Adds the UMBC user to the staff team and General, Events, Training, and Obs AI. Repeat to retry missing invitations. |
+| `external add EMAIL` | Adds the guest to the staff team, General, and existing observing-session spaces. Guests can post. Retries use the rooms from the first add. Future sessions receive no automatic guest invitations. |
 | `operator add USERNAME training\|trained` | Adds the operator to the roster and to Observatory-General (Staff) using `USERNAME@umbc.edu`. Joining includes General. SkyBot also invites them to Obs AI, Events, Shift Calling, Shift Trading, and Training. Repeat to retry missing memberships at the existing roster level. |
 | `operator remove USERNAME` | Removes a trained operator or trainee from the roster. They keep their Webex team membership and existing assignments. |
 | `operator level USERNAME training\|trained` | Changes an operator's level |
@@ -422,7 +427,7 @@ Format: `schedule [next|YYYY-MM-DD] DAY SHIFT USERNAME` (admins only)
 - Cycle (optional): leave it out for this cycle, `next` for the next cycle, or any date inside a cycle. Only this cycle and the next one can be edited, so schedules can be prepared before a cycle starts.
 - DAY: mon/tue/wed/thu/fri/sat/sun (or full name)
 - SHIFT: ES1/ES2/MS1/MS2/GS1/GS2
-- USERNAME is the short username from `roster`, such as `broslin1`.
+- USERNAME is the short username from `operators`, such as `broslin1`.
 - Each pair on the same weekday can have at most one Operator in Training, and each person can hold only one shift in the pair.
 
 Edits are saved immediately to that cycle's file in `data/schedules/` (named by the cycle's first night) and take effect for any session space created afterwards. Anyone can view with `schedule`, `schedule next`, or `schedule YYYY-MM-DD`.
@@ -436,7 +441,7 @@ Edits are saved immediately to that cycle's file in `data/schedules/` (named by 
 ## 7. Authorization
 
 The Director is `proutyr1@umbc.edu` and always has admin access. Only that
-account can grant or revoke access from WebEx. The `roster` command lists the
+account can grant or revoke access from WebEx. The `admins` command lists the
 current admins by username.
 
 SkyBot uses the comma-separated `ADMINS` emails in `.env` until the Director
@@ -468,7 +473,7 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | `WEBEX_SHIFT_CALLING_SPACE_ID` | "Shift Calling" space: daily check summaries and evening check status posts |
 | `WEBEX_SHIFT_TRADING_SPACE_ID` | Space where shift rosters are posted when a session space is created |
 | `WEBEX_EVENTS_SPACE_ID` | "Events" space for observatory event cards (open house, tours, timesheets); cards skipped if unset |
-| `WEBEX_TRAINING_SPACE_ID` | Training space for operator invitations. Use `list_spaces.py` to find the ID. |
+| `WEBEX_TRAINING_SPACE_ID` | Training space for general members and operators. Use `list_spaces.py` to find the ID. |
 | `OBS_AI_SPACE` | Exact WebEx space ID allowed to use `ask`. Use `list_spaces.py` after adding SkyBot to Obs AI |
 | `GATEWAY` | HTTPS base URL for the LiteLLM gateway, for example `https://gateway.aws.genai.umbc.edu` |
 | `APIKEY` | Gateway API key, kept in the server's `.env` |
@@ -512,6 +517,19 @@ username2,email2@umbc.edu
 
 If a shift is unassigned, the line is `1,1`. Read when the bot first needs that cycle; rewritten by the `schedule` command. The old `data/schedule.csv` is only the one-time seed for the current cycle.
 
+### Team roster and external members
+
+Anyone can use the four directory commands. For example, `riley — General member` on `roster` means Riley
+belongs to the team. `jane — Operator in training, Admin` means Jane is learning telescope operations
+and can manage SkyBot. External members are guests. SkyBot shows usernames and reads current team
+membership from Webex, so someone added in Webex appears on the roster too. The separate `operators`
+and `admins` lists show who has those roles in SkyBot. Long listings arrive as a single text attachment.
+
+SkyBot saves each guest's email and the IDs of their original observing spaces in the git-ignored
+`data/external_members.csv`. The session list includes existing rooms named `Obs Ses YYYY-MM-DD`
+in the staff team that SkyBot can see. Repeating the add retries memberships for the original rooms
+that are still open. A successful add grants ordinary posting access.
+
 ### `data/operator_roster.csv`
 
 SkyBot creates this git-ignored file on its first startup with the existing entries
@@ -519,7 +537,7 @@ in `data/operators.csv`. The seed needs one UMBC username per row. Both files ac
 an optional level (`training` or `trained`), with `trained` as the default.
 SkyBot derives each email as `username@umbc.edu` and ignores email columns in older
 files. The live roster is saved as `username,level`. Changes made through `operator add`, `operator level`, and `operator remove`
-are saved immediately and survive restarts. Use `roster` to view the usernames by level.
+are saved immediately and survive restarts. Use `operators` to view the usernames by level.
 
 ### `config.csv`
 See [Section 8](#8-configuration--environment).

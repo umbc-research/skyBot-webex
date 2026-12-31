@@ -27,13 +27,33 @@ The Director (`proutyr1`) can grant or revoke admin access with
 saves the admin list from `.env` with that change applied. Later changes persist
 in `data/admins.csv` and take effect immediately.
 
+### Finding someone on the team
+
+In Webex, send `@skyBot roster` to see everyone in Observatory-General (Staff). Each person appears
+once by username, including teammates added directly in Webex. For example, `jane — Operator in training, Admin`
+means Jane is learning to operate the telescope and can manage SkyBot. General members participate in team
+activities. External members are guests. Anyone can send `operators` for the telescope crew grouped by training
+level, `admins` for bot admins, or `external` for guests.
+
+### Adding a teammate
+
+| Admin command | Spaces SkyBot invites the person to |
+|---|---|
+| `member add USERNAME` | General, Events, Training, Obs AI |
+| `operator add USERNAME training\|trained` | General, Events, Training, Obs AI, Shift Calling, Shift Trading |
+| `external add EMAIL` | General and the existing observing-session spaces in the staff team when first added |
+
+Guests can read and post. SkyBot remembers which session spaces existed when the guest was added.
+A retry uses those same rooms. Later sessions receive no automatic guest invitations.
+Shift eligibility comes from the operator and admin lists.
+
 Admins can add someone with `@skyBot operator add username training` and update
 their level with `@skyBot operator level username trained`. SkyBot uses `username@umbc.edu`
 to add the operator to **Observatory-General (Staff)** as a team member. Joining the team includes General. SkyBot also invites the operator to
 Obs AI, Events, Shift Calling, Shift Trading, and Training. Set `WEBEX_TRAINING_SPACE_ID` in
 `.env` to the Training space ID from `list_spaces.py`. The other four spaces use their existing
 configured IDs. SkyBot must have permission to invite people to each space. The reply lists
-confirmed spaces and any still needed. Repeat `operator add` to retry at the saved roster level. The `roster` command lists
+confirmed spaces and any still needed. Repeat `operator add` to retry at the saved roster level. The `operators` command lists
 Operators and Operators in Training. Each shift pair (ES1/ES2, MS1/MS2, GS1/GS2)
 can have at most one Operator in Training.
 

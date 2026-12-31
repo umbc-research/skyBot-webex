@@ -17,6 +17,7 @@ import logging
 from decimal import Decimal, DecimalException
 from functools import wraps
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Lock
 
 import dotenv
@@ -106,6 +107,7 @@ class SkyBotWebEx:
 
         # Configuration
         self.ms_mode = 'auto'  # 'auto' follows the handbook calendar (shifts.py); 'on'/'off' are manual overrides
+        self.external_path = os.path.join(WEBEX_DIR, "data/external_members.csv")
         self.admins_path = os.path.join(WEBEX_DIR, "data/admins.csv")
         self.admins = self._load_admins()
         self.permanent_space_members = self._load_permanent_space_members()
@@ -270,8 +272,8 @@ class SkyBotWebEx:
             self._cmd_details_today(room_id, parent_id)
         elif cmd == 'sessions':
             self._cmd_sessions(room_id, parent_id)
-        elif cmd == 'roster':
-            self._cmd_roster(room_id, parent_id)
+        elif cmd in ('roster', 'operators', 'admins', 'external'):
+            self._cmd_roster(room_id, cmd, parent_id)
         elif cmd == 'ask':
             self._cmd_ask(room_id, raw, person_email, parent_id)
         elif cmd == 'schedule' or (cmd.startswith('schedule ') and len(cmd.split()) == 2):
@@ -291,6 +293,9 @@ class SkyBotWebEx:
         elif cmd == 'hours' or cmd.startswith('hours '):
             if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_hours(room_id, cmd, person_email, parent_id)
+        elif cmd == 'member' or cmd.startswith(('member ', 'external ')):
+            if self._check_admin(person_email, room_id, parent_id):
+                self._cmd_member(room_id, cmd, parent_id)
         elif cmd == 'operator' or cmd.startswith('operator '):
             if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_operator(room_id, cmd, parent_id)
@@ -537,6 +542,9 @@ class SkyBotWebEx:
                 "- `cancel` / `uncancel` - Cancel or restore a session. Send it inside that night's session space\n"
                 "- `archive session` - Get moderator access, remove everyone else from this Obs Ses space, then archive it\n"
                 "- `leave space` - Remove SkyBot from the group space where you send this command\n\n"
+                "**Team membership**\n"
+                "- `member add username` - Add a general member to General, Events, Training, and Obs AI\n"
+                "- `external add email` - Add a guest to General and existing observing-session spaces. Guests can read and post.\n\n"
                 "**Operators and schedule**\n"
                 "- `hours USERNAME YYYY-MM-DD` - Get a DM with logged shift hours for the Sunday–Saturday week containing that date\n"
                 "- `operator add username training|trained` - Add an operator to the roster, staff team, and operator spaces\n"
@@ -575,7 +583,14 @@ class SkyBotWebEx:
                 "- `graph` - Weather graph for the next 48 hours\n\n"
                 "**Sessions and shifts**\n"
                 "- `sessions` - Which upcoming nights are GO, cancelled, or still pending\n"
-                "- `roster` - Admins, Operators, and Operators in Training (usernames)\n"
+                "\n**Who’s on the team?**\n"
+                "- `roster` - Everyone on the staff team, listed once by username with their roles\n"
+                "- `operators` - Telescope crew, grouped into trained operators and operators in training\n"
+                "- `admins` - People who can manage SkyBot\n"
+                "- `external` - Guests on the staff team\n"
+                "General members join General, Events, Training, and Obs AI. Operators also join Shift Calling and Shift Trading. "
+                "Guests join General and can post in observing sessions that already exist when they are added.\n\n"
+                "**Shift schedule**\n"
                 "- `schedule` - The schedule for this cycle (about a month), plus any one-night changes. `schedule next` shows the next cycle\n"
                 f"- `claim {tomorrow} GS1` - Take a shift that has no operator yet\n"
                 f"- `trade {tomorrow} GS1 name@umbc.edu` - Give your own shift to someone else\n"
@@ -621,19 +636,83 @@ class SkyBotWebEx:
         details = wc.ccForecast(1, False)
         self.client.send_message(room_id, details, details, parent_id=parent_id)
 
-    def _cmd_roster(self, room_id: str, parent_id: str = None):
-        """List usernames by role and operator level."""
-        admins = sorted({e.split('@')[0].lower() for e in self.admins})
-        roster = read_operators(self.operators_path)
-        operators = sorted(name for name, level in roster.items() if level == TRAINED)
-        trainees = sorted(name for name, level in roster.items() if level == TRAINING)
+    def _external_sessions(self):
+        """Map each external member's email to the rooms open at their first add."""
+        try:
+            with open(self.external_path, newline="") as f:
+                return {email: room_ids for email, *room_ids in csv.reader(f)}
+        except FileNotFoundError:
+            return {}
 
+    def _cmd_roster(self, room_id: str, cmd: str, parent_id: str = None):
         def section(title, names):
+            names = sorted(names)
             return f"**{title}** ({len(names)})\n{', '.join(names) if names else 'none'}"
 
-        msg = "\n\n".join((section("Admins", admins), section("Operators", operators),
-                           section("Operators in Training", trainees)))
-        self.client.send_message(room_id, msg, markdown=msg, parent_id=parent_id)
+        if cmd == 'admins':
+            msg = section("Admins", {email.split('@')[0].lower() for email in self.admins})
+        elif cmd == 'operators':
+            operators = read_operators(self.operators_path)
+            msg = "\n\n".join(section(title, (name for name, role in operators.items() if role == level))
+                              for title, level in (("Operators", TRAINED), ("Operators in Training", TRAINING)))
+        else:
+            members = self.client.staff_member_emails()
+            guests = self._external_sessions()
+            if cmd == 'external':
+                msg = section("External members", (email.split('@')[0] for email in members if email in guests))
+            else:
+                admins = set(self.admins)
+                operators = self._operator_levels()
+                lines = [f"**Observatory team roster** ({len(members)})",
+                         "Each line shows a username and their roles. General members take part in team activities. "
+                         "External members are guests. Operators staff telescope shifts. Admins manage SkyBot."]
+                for email in sorted(members):
+                    roles = []
+                    if email in guests:
+                        roles.append("External member")
+                    if email in operators:
+                        roles.append("Operator in training" if operators[email] == TRAINING else "Operator")
+                    if email in admins:
+                        roles.append("Admin")
+                    lines.append(f"- {email.split('@')[0]} — {', '.join(roles) or 'General member'}")
+                msg = "\n".join(lines)
+        if len(msg.encode("utf-8")) > 7000:
+            with TemporaryDirectory() as tmp:
+                path = Path(tmp) / f"{cmd}.txt"
+                path.write_text(msg.replace("**", ""), encoding="utf-8")
+                self.client.send_message(room_id, "The full list is attached.", files=[str(path)], parent_id=parent_id)
+        else:
+            self.client.send_message(room_id, msg, markdown=msg, parent_id=parent_id)
+
+    def _general_spaces(self):
+        return [("Events", self.events_space_id), ("Training", self.training_space_id),
+                ("Obs AI", self.ai_space_id)]
+
+    @_with_session_lock
+    def _cmd_member(self, room_id: str, cmd: str, parent_id: str = None):
+        args = cmd.split()
+        external = args[0] == 'external'
+        usage = "external add EMAIL" if external else "member add USERNAME"
+        if len(args) != 3 or args[1] != "add":
+            reply = f"Use `{usage}`."
+        elif external and not re.fullmatch(r"[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+", args[2]):
+            reply = "Enter the guest’s full Webex email address."
+        elif not external and not UMBC_USERNAME.fullmatch(args[2]):
+            reply = "Enter a valid UMBC username."
+        else:
+            if external:
+                email = args[2]
+                rooms = self.client.staff_session_spaces()
+                guests = self._external_sessions()
+                if email not in guests:
+                    guests[email] = sorted(rooms)
+                    save_roster(self.external_path, ((guest, *ids) for guest, ids in guests.items()))
+                spaces = [(rooms[r], r) for r in guests[email] if r in rooms]
+            else:
+                email = operator_email(args[2])
+                spaces = self._general_spaces()
+            reply = self._join_spaces(email, spaces, f"Retry with `{usage}` for the same person.")
+        self.client.send_message(room_id, reply, parent_id=parent_id)
 
     @_with_session_lock
     def _cmd_admin(self, room_id: str, cmd: str, person_email: str, parent_id: str = None):
@@ -726,25 +805,23 @@ class SkyBotWebEx:
             reply = f"{username} is now {role}."
 
         if adding:
-            reply += " " + self._join_operator_spaces(username, level)
+            spaces = self._general_spaces() + [("Shift Calling", self.shift_calling_space_id),
+                                               ("Shift Trading", self.shift_trading_space_id)]
+            reply += " " + self._join_spaces(operator_email(username), spaces,
+                                             f"Retry with `operator add {username} {level}`.")
         self.client.send_message(room_id, reply, parent_id=parent_id)
 
-    def _join_operator_spaces(self, username: str, level: str) -> str:
-        email = operator_email(username)
-        retry = f"Retry with `operator add {username} {level}`."
+    def _join_spaces(self, email, spaces, retry):
         try:
             self.client.ensure_staff_team_member(email)
         except Exception:
-            logging.getLogger(__name__).exception("Could not confirm staff team membership for %s", username)
+            logging.getLogger(__name__).exception("Could not confirm staff team membership for %s", email)
             return f"SkyBot could not confirm membership in {STAFF_TEAM}. {retry}"
 
         # Webex adds every team member to its General space.
         confirmed = ["General"]
         pending = []
-        for name, room_id in (("Obs AI", self.ai_space_id), ("Events", self.events_space_id),
-                              ("Shift Calling", self.shift_calling_space_id),
-                              ("Shift Trading", self.shift_trading_space_id),
-                              ("Training", self.training_space_id)):
+        for name, room_id in spaces:
             if not room_id:
                 pending.append(f"{name} (space ID missing)")
                 continue
@@ -752,7 +829,7 @@ class SkyBotWebEx:
                 self.client.ensure_space_member(room_id, email)
                 confirmed.append(name)
             except Exception:
-                logging.getLogger(__name__).exception("Could not confirm %s membership for %s", name, username)
+                logging.getLogger(__name__).exception("Could not confirm %s membership for %s", name, email)
                 pending.append(name)
         reply = f"Joined {STAFF_TEAM}. Confirmed spaces: {', '.join(confirmed)}."
         if pending:
@@ -1756,7 +1833,7 @@ class SkyBotWebEx:
         if new_email not in levels and not self.client.is_authorized(new_email, self.admins):
             self.client.send_message(
                 room_id,
-                f"{new_email} is not an operator or admin (see `roster`), so they can't be assigned a shift.",
+                f"{new_email} is not an operator or admin (see `operators` or `admins`), so they can't be assigned a shift.",
                 parent_id=parent_id
             )
             return
@@ -1814,7 +1891,7 @@ class SkyBotWebEx:
         if email not in levels and not self.client.is_authorized(email, self.admins):
             self.client.send_message(
                 room_id,
-                "Only operators and admins can claim shifts (see `roster`). Ask an admin to add you to the operator list.",
+                "Only operators and admins can claim shifts (see `operators` or `admins`). Ask an admin to add you to the operator list.",
                 parent_id=parent_id
             )
             return

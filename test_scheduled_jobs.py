@@ -127,6 +127,7 @@ def make_bot(today, clear):
     bot.ai_space_id = None
     bot.ai_gateway = None
     bot.overrides_path = os.path.join(tempfile.mkdtemp(), "shift_overrides.csv")
+    bot.external_path = os.path.join(tempfile.mkdtemp(), "external_members.csv")
     bot.operators_path = os.path.join(tempfile.mkdtemp(), "operators.csv")
     bot.shift_overrides = {}
     bot.shift_log_path = os.path.join(tempfile.mkdtemp(), "shift_log.csv")
@@ -740,9 +741,9 @@ def test_help_messages():
 
     assert "drive.google.com/file/d/1G1tbS53TBHvr76NuH4n1vADuXVu-dCDg" in general, "handbook link"
     assert "https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md" in general, "wiki link"
-    for cmd in ("`details`", "`graph`", "`sessions`", "`roster`", "`claim ", "`trade ", "`ping`", "`help admins`"):
+    for cmd in ("`details`", "`graph`", "`sessions`", "`roster`", "`operators`", "`admins`", "`external`", "`claim ", "`trade ", "`ping`", "`help admins`"):
         assert cmd in general, cmd
-    admin_only = ("admin add", "admin remove", "check sessions", "create session", "cancel", "uncancel",
+    admin_only = ("member add", "external add", "admin add", "admin remove", "check sessions", "create session", "cancel", "uncancel",
                   "archive session", "leave space", "hours", "operator add", "operator remove", "operator level",
                   "schedule [next]", "auto ms", "enable ms", "disable ms", "event add", "event cancel", "link session")
     for cmd in admin_only:
@@ -1087,16 +1088,16 @@ def test_roster_command():
     bot.operators_path = os.path.join(tempfile.mkdtemp(), "operators.csv")
     with open(bot.operators_path, "w") as f:
         f.write("solson1,solson1@umbc.edu\nbroslin1,broslin1@umbc.edu\n\n")
-    bot.handle_message("R", "roster", "anyone@umbc.edu")
+    bot.handle_message("R", "operators", "anyone@umbc.edu")
     text = bot.client.sent[-1][1]
-    assert "**Admins** (2)\namy, zed" in text, text
+    assert "Admins" not in text
     assert "**Operators** (2)\nbroslin1, solson1" in text, text
     assert "**Operators in Training** (0)\nnone" in text, text
     assert "@" not in text, "usernames only, no emails"
 
     bot.admins = []
     bot.operators_path = "/nonexistent/operators.csv"
-    bot.handle_message("R", "roster", "anyone@umbc.edu")
+    bot.handle_message("R", "operators", "anyone@umbc.edu")
     assert "(0)\nnone" in bot.client.sent[-1][1]
 
 
@@ -1477,7 +1478,7 @@ def test_operator_commands_and_training_pairs():
         assert "Operator in Training" in run("operator add b training")
         assert "is now an Operator." in run("operator add c trained")
         assert "already on the roster" in run("operator add a trained")
-        roster = run("roster", "student@umbc.edu")
+        roster = run("operators", "student@umbc.edu")
         assert "**Operators** (2)\nc, legacy" in roster
         assert "**Operators in Training** (2)\na, b" in roster and "@" not in roster
 
@@ -1509,7 +1510,7 @@ def test_operator_commands_and_training_pairs():
         assert "successfully" in run("schedule next mon ES2 b")
         assert "2026-07-20" in run("operator level b training")
         bot = _cycle_bot(tmp)
-        roster = run("roster", "student@umbc.edu")
+        roster = run("operators", "student@umbc.edu")
         assert "**Operators** (3)\nb, c, legacy" in roster
         assert "**Operators in Training** (1)\na" in roster
         with open(bot.operators_path) as f:
@@ -1590,6 +1591,76 @@ def test_operator_space_memberships():
         assert "Training (space ID missing)" in add()
 
 
+def test_member_onboarding_and_directory():
+    from webex_client import WebExClient
+
+    bot = make_bot(WED, clear=True)
+    bot.admins = ["mod@umbc.edu"]
+    bot.ai_space_id, bot.events_space_id, bot.training_space_id = "AI", "EVENTS", "TRAINING"
+    with open(bot.operators_path, "w") as f:
+        f.write("mod,training\n")
+
+    # Use the real SDK wrapper with an offline staff team and dated rooms.
+    webex = WebExClient.__new__(WebExClient)
+    webex.api = Mock()
+    webex.bot_id, webex.obs_team_id = "BOT", "STAFF"
+    webex.api.team_memberships.list.return_value = [
+        types.SimpleNamespace(personEmail=email, personId=pid) for email, pid in
+        [("Bot@umbc.edu", "BOT"), ("Manual@umbc.edu", "1"), ("guest@example.org", "2"),
+         ("MOD@umbc.edu", "3")]]
+    rooms = [types.SimpleNamespace(id=rid, title=title, teamId=team) for rid, title, team in
+             [("NIGHT", "Obs Ses 2026-07-01", "STAFF"), ("ELSE", "Obs Ses 2026-07-02", "OTHER"),
+              ("GENERAL", "General", "STAFF")]]
+    webex.api.rooms.list.return_value = rooms
+    bot.client.staff_member_emails = webex.staff_member_emails
+    bot.client.staff_session_spaces = webex.staff_session_spaces
+
+    def run(cmd, sender="mod@umbc.edu"):
+        bot.handle_message("R", cmd, sender)
+        return bot.client.sent[-1][1]
+
+    assert "permission" in run("external add guest@example.org", "manual@umbc.edu")
+    assert "permission" in run("member add manual", "manual@umbc.edu")
+    assert "valid UMBC username" in run("member add manual@example.com")
+    assert "email address" in run("external add guest")
+    assert not bot.client.ensure_staff_team_member.called
+    assert "General, Events, Training, Obs AI" in run("member add MANUAL")
+    bot.client.ensure_staff_team_member.assert_called_once_with("manual@umbc.edu")
+    invited = bot.client.ensure_space_member
+    assert [c.args for c in invited.call_args_list] == [(r, "manual@umbc.edu") for r in ("EVENTS", "TRAINING", "AI")]
+    invited.reset_mock()
+    invited.side_effect = RuntimeError("room unavailable")
+    assert "Still needed: Obs Ses 2026-07-01" in run("external add Guest@example.org")
+    invited.assert_called_once_with("NIGHT", "guest@example.org")
+
+    rooms.append(types.SimpleNamespace(id="LATER", title="Obs Ses 2026-07-03", teamId="STAFF"))
+    invited.reset_mock()
+    invited.side_effect = None
+    assert "Still needed" not in run("external add guest@example.org")
+    invited.assert_called_once_with("NIGHT", "guest@example.org")
+    del bot._create_session_thread
+    bot._create_session_thread(1, _current_wc)
+    create = next(c for c in bot.session_manager.calls if c[0] == "create_session_space")
+    assert "guest@example.org" not in create[2]["operator_emails"]
+    roster = run("roster", "manual@umbc.edu")
+    assert "roster** (3)" in roster and "manual — General member" in roster
+    assert "mod — Operator in training, Admin" in roster and "guest — External member" in roster
+    assert "@" not in roster and "bot —" not in roster
+    assert run("external", "manual@umbc.edu") == "**External members** (1)\nguest"
+    assert "manual" not in run("operators") and "guest" not in run("operators")
+    bot.client.staff_member_emails = lambda: {f"student{i:03}@umbc.edu" for i in range(400)}
+
+    def read_attachment(room_id, text, files, parent_id):
+        with open(files[0]) as listing:
+            entries = listing.read()
+        assert "student000" in entries and "student399" in entries and "@" not in entries
+        assert parent_id == "PARENT"
+
+    bot.client.send_message = Mock(side_effect=read_attachment)
+    bot.handle_message("R", "roster", "student@umbc.edu", parent_id="PARENT")
+    bot.client.send_message.assert_called_once()
+
+
 def test_remove_operator():
     with tempfile.TemporaryDirectory() as tmp:
         bot = _cycle_bot(tmp)
@@ -1661,7 +1732,7 @@ def test_director_manages_admins():
         assert "already an admin" in run("admin add new")
         assert "Operator in Training" in run("operator add helper training", "new@umbc.edu")
         assert "Only the Director" in run("admin remove legacy", "new@umbc.edu")
-        roster = run("roster", "student@umbc.edu")
+        roster = run("admins", "student@umbc.edu")
         assert "**Admins** (4)\nguest, legacy, new, proutyr1" in roster and "@" not in roster
         assert "Removed admin access" in run("admin remove legacy")
         assert "Removed admin access" in run("admin remove guest@example.org")
@@ -1889,6 +1960,7 @@ if __name__ == "__main__":
     test_operator_commands_and_training_pairs()
     test_operator_team_membership()
     test_operator_space_memberships()
+    test_member_onboarding_and_directory()
     test_remove_operator()
     test_operator_roster_seeds_on_first_startup()
     test_director_manages_admins()

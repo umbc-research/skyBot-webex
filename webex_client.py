@@ -193,8 +193,19 @@ class WebExClient:
 
     # === Membership Operations ===
 
+    def staff_member_emails(self):
+        """Read the current staff team directory, omitting SkyBot itself."""
+        return {(member.personEmail or "").strip().lower()
+                for member in self.api.team_memberships.list(teamId=self.obs_team_id)
+                if member.personId != self.bot_id and member.personEmail}
+
+    def staff_session_spaces(self):
+        """List existing dated observing rooms in the staff team."""
+        return {room.id: room.title for room in self.api.rooms.list(teamId=self.obs_team_id)
+                if room.teamId == self.obs_team_id and SESSION_TITLE.fullmatch(room.title or "")}
+
     def ensure_staff_team_member(self, email: str):
-        """Add an operator to the staff team, preserving any existing team role."""
+        """Add a person to the staff team, preserving any existing team role."""
         team_id = self.obs_team_id
         memberships = self.api.team_memberships
         if any((member.personEmail or "").lower() == email.lower() for member in memberships.list(teamId=team_id)):
