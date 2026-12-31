@@ -1705,7 +1705,7 @@ class SkyBotWebEx:
                     callout = (
                         f"⚠️ **Open shifts for {obs_date}** needing coverage: "
                         f"{', '.join(self._shift_label(obs_date, n) for n in needed)}.\n"
-                        f"To claim one, message @skyBot: `claim {obs_date} {needed[0]}` "
+                        f"To claim one, message skyBot with `@skybot claim {obs_date} {needed[0]}` "
                         f"(use the date and shift you want). "
                         f"Send `@skyBot help` to see the syntax for all commands."
                     )
