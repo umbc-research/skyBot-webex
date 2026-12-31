@@ -38,6 +38,7 @@ class FakeClient:
         self.existing = {}  # space title -> id
         self.members = []  # ("add"|"remove", room_id, email)
         self.ensure_staff_team_member = Mock()
+        self.ensure_space_member = Mock()
         self.dms = []  # (email, text)
         self.cards = []  # (room_id, attachments)
 
@@ -119,6 +120,8 @@ def make_bot(today, clear):
     bot.session_manager = FakeSessionManager()
     bot.state = SessionStateManager(filepath=os.path.join(TMPDIR, "sessions.csv"))
     bot.report_path = os.path.join(TMPDIR, "report.txt")
+    bot.events_space_id = None
+    bot.training_space_id = None
     bot.shift_calling_space_id = "OBS_SESS"
     bot.shift_trading_space_id = None
     bot.ai_space_id = None
@@ -1551,6 +1554,42 @@ def test_operator_team_membership():
         assert not memberships.mock_calls
 
 
+def test_operator_space_memberships():
+    from webex_client import WebExClient
+
+    with tempfile.TemporaryDirectory() as tmp:
+        bot = _cycle_bot(tmp)
+        bot.ai_space_id = "AI"
+        bot.events_space_id = "EVENTS"
+        bot.shift_trading_space_id = "TRADING"
+        bot.training_space_id = "TRAINING"
+        webex = WebExClient.__new__(WebExClient)
+        webex.api = Mock()
+        webex.blocked_team_ids = {"BLOCKED"}
+        webex._room_blocked = {}
+        webex.api.rooms.get.side_effect = lambda room: types.SimpleNamespace(
+            teamId="BLOCKED" if room == "EVENTS" else "STAFF")
+        bot.client.ensure_space_member = webex.ensure_space_member
+        joined = {"AI"}
+        memberships = webex.api.memberships
+        memberships.list.side_effect = lambda roomId, personEmail: [object()] if roomId in joined else []
+        memberships.create.side_effect = lambda roomId, personEmail: joined.add(roomId)
+
+        def add():
+            bot.handle_message("ROOM", "operator add jane training", "mod@umbc.edu")
+            return bot.client.sent[-1][1]
+
+        reply = add()
+        assert joined == {"AI", "TRADING", "TRAINING", "OBS_SESS"}
+        assert "General" in reply and "Events" in reply and "retry" in reply.lower()
+        bot.events_space_id = "OK_EVENTS"
+        reply = add()
+        assert "Training" in reply and "retry" not in reply.lower()
+        assert "OK_EVENTS" in joined and memberships.create.call_count == 4
+        bot.training_space_id = None
+        assert "Training (space ID missing)" in add()
+
+
 def test_remove_operator():
     with tempfile.TemporaryDirectory() as tmp:
         bot = _cycle_bot(tmp)
@@ -1849,6 +1888,7 @@ if __name__ == "__main__":
     test_roster_command()
     test_operator_commands_and_training_pairs()
     test_operator_team_membership()
+    test_operator_space_memberships()
     test_remove_operator()
     test_operator_roster_seeds_on_first_startup()
     test_director_manages_admins()

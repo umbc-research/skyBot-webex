@@ -298,7 +298,7 @@ Require the sender's WebEx account to have admin access.
 | `enable ms` / `disable ms` | Force midnight shifts on or off for every night until `auto ms`; persists to config.csv |
 | `schedule [next\|YYYY-MM-DD] DAY SHIFT USERNAME` | Updates the weekly schedule of this cycle (or the next cycle, or the cycle containing that date); e.g. `schedule next mon ES1 broslin1` |
 | `hours USERNAME YYYY-MM-DD` | DMs the admin a shift breakdown and total for the Sunday–Saturday week containing the date |
-| `operator add USERNAME training\|trained` | Adds the operator to the roster and to Observatory-General (Staff) using `USERNAME@umbc.edu`. Repeat to retry team membership at the existing roster level. |
+| `operator add USERNAME training\|trained` | Adds the operator to the roster and to Observatory-General (Staff) using `USERNAME@umbc.edu`. Joining includes General. SkyBot also invites them to Obs AI, Events, Shift Calling, Shift Trading, and Training. Repeat to retry missing memberships at the existing roster level. |
 | `operator remove USERNAME` | Removes a trained operator or trainee from the roster. They keep their Webex team membership and existing assignments. |
 | `operator level USERNAME training\|trained` | Changes an operator's level |
 | `link session YYYY-MM-DD SPACE_ID` | Re-links the bot to an existing session space (recovery if sessions.csv is out of sync) |
@@ -468,6 +468,7 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | `WEBEX_SHIFT_CALLING_SPACE_ID` | "Shift Calling" space: daily check summaries and evening check status posts |
 | `WEBEX_SHIFT_TRADING_SPACE_ID` | Space where shift rosters are posted when a session space is created |
 | `WEBEX_EVENTS_SPACE_ID` | "Events" space for observatory event cards (open house, tours, timesheets); cards skipped if unset |
+| `WEBEX_TRAINING_SPACE_ID` | Training space for operator invitations. Use `list_spaces.py` to find the ID. |
 | `OBS_AI_SPACE` | Exact WebEx space ID allowed to use `ask`. Use `list_spaces.py` after adding SkyBot to Obs AI |
 | `GATEWAY` | HTTPS base URL for the LiteLLM gateway, for example `https://gateway.aws.genai.umbc.edu` |
 | `APIKEY` | Gateway API key, kept in the server's `.env` |

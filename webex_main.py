@@ -112,6 +112,7 @@ class SkyBotWebEx:
         self.shift_calling_space_id = normalize_room_id(os.getenv("WEBEX_SHIFT_CALLING_SPACE_ID"))
         self.shift_trading_space_id = normalize_room_id(os.getenv("WEBEX_SHIFT_TRADING_SPACE_ID"))
         self.events_space_id = normalize_room_id(os.getenv("WEBEX_EVENTS_SPACE_ID"))
+        self.training_space_id = normalize_room_id(os.getenv("WEBEX_TRAINING_SPACE_ID"))
         self.ai_space_id = normalize_room_id(os.getenv("OBS_AI_SPACE"))
         self.ai_transcript_path = os.path.join(WEBEX_DIR, "data/obs_ai.jsonl")
         self.ai_gateway = None
@@ -538,7 +539,7 @@ class SkyBotWebEx:
                 "- `leave space` - Remove SkyBot from the group space where you send this command\n\n"
                 "**Operators and schedule**\n"
                 "- `hours USERNAME YYYY-MM-DD` - Get a DM with logged shift hours for the Sunday–Saturday week containing that date\n"
-                "- `operator add username training|trained` - Add someone to the roster and staff team by UMBC username\n"
+                "- `operator add username training|trained` - Add an operator to the roster, staff team, and operator spaces\n"
                 "- `operator remove username` - Remove someone from the operator roster and keep their Webex team membership\n"
                 "- `operator level username training|trained` - Change an existing operator's level\n"
                 "- `schedule [next] mon ES1 username` - Change this cycle's weekly schedule, or the next cycle's with `next` (you can also name any date inside a cycle)\n"
@@ -725,14 +726,38 @@ class SkyBotWebEx:
             reply = f"{username} is now {role}."
 
         if adding:
-            try:
-                self.client.ensure_staff_team_member(operator_email(username))
-                reply += f" Team membership confirmed in {STAFF_TEAM}."
-            except Exception:
-                logging.getLogger(__name__).exception("Could not confirm staff team membership for %s", username)
-                reply += (f" SkyBot could not confirm membership in {STAFF_TEAM}. "
-                          f"Retry with `operator add {username} {level}`.")
+            reply += " " + self._join_operator_spaces(username, level)
         self.client.send_message(room_id, reply, parent_id=parent_id)
+
+    def _join_operator_spaces(self, username: str, level: str) -> str:
+        email = operator_email(username)
+        retry = f"Retry with `operator add {username} {level}`."
+        try:
+            self.client.ensure_staff_team_member(email)
+        except Exception:
+            logging.getLogger(__name__).exception("Could not confirm staff team membership for %s", username)
+            return f"SkyBot could not confirm membership in {STAFF_TEAM}. {retry}"
+
+        # Webex adds every team member to its General space.
+        confirmed = ["General"]
+        pending = []
+        for name, room_id in (("Obs AI", self.ai_space_id), ("Events", self.events_space_id),
+                              ("Shift Calling", self.shift_calling_space_id),
+                              ("Shift Trading", self.shift_trading_space_id),
+                              ("Training", self.training_space_id)):
+            if not room_id:
+                pending.append(f"{name} (space ID missing)")
+                continue
+            try:
+                self.client.ensure_space_member(room_id, email)
+                confirmed.append(name)
+            except Exception:
+                logging.getLogger(__name__).exception("Could not confirm %s membership for %s", name, username)
+                pending.append(name)
+        reply = f"Joined {STAFF_TEAM}. Confirmed spaces: {', '.join(confirmed)}."
+        if pending:
+            reply += f" Still needed: {', '.join(pending)}. {retry}"
+        return reply
 
     def _cmd_remove_operator(self, room_id, args, parent_id=None):
         if len(args) != 3 or not UMBC_USERNAME.fullmatch(args[2]) or args[2] in ('0', '1'):

@@ -29,8 +29,11 @@ in `data/admins.csv` and take effect immediately.
 
 Admins can add someone with `@skyBot operator add username training` and update
 their level with `@skyBot operator level username trained`. SkyBot uses `username@umbc.edu`
-to add the operator to **Observatory-General (Staff)** as a team member. If Webex fails,
-the roster entry is saved. Repeat `operator add` to retry team membership. The `roster` command lists
+to add the operator to **Observatory-General (Staff)** as a team member. Joining the team includes General. SkyBot also invites the operator to
+Obs AI, Events, Shift Calling, Shift Trading, and Training. Set `WEBEX_TRAINING_SPACE_ID` in
+`.env` to the Training space ID from `list_spaces.py`. The other four spaces use their existing
+configured IDs. SkyBot must have permission to invite people to each space. The reply lists
+confirmed spaces and any still needed. Repeat `operator add` to retry at the saved roster level. The `roster` command lists
 Operators and Operators in Training. Each shift pair (ES1/ES2, MS1/MS2, GS1/GS2)
 can have at most one Operator in Training.
 

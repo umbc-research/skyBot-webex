@@ -201,6 +201,14 @@ class WebExClient:
             return
         memberships.create(teamId=team_id, personEmail=email, isModerator=False)
 
+    def ensure_space_member(self, room_id: str, email: str):
+        """Keep an existing membership or invite the person to this space."""
+        if self.is_blocked_room(room_id):
+            raise ValueError("SkyBot cannot invite members to a blocked team.")
+        memberships = self.api.memberships
+        if not any(memberships.list(roomId=room_id, personEmail=email)):
+            memberships.create(roomId=room_id, personEmail=email)
+
     def leave_space(self, room_id: str):
         """Remove the bot’s own membership from the specified group space."""
         if not self.bot_id:

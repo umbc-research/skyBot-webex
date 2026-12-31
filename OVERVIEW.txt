@@ -100,6 +100,8 @@ data/operators.csv
   row. An optional second column sets the level, which defaults to trained.
 
 data/operator_roster.csv   (created by the bot; not in git)
+  operator add enrolls operators in the staff team (including General), Obs AI, Events,
+  Shift Calling, Shift Trading, and Training. Repeating the command retries missing memberships.
   Live roster maintained by the admin commands operator add, operator level, and operator remove.
   After a roster add, SkyBot ensures the operator belongs to Observatory-General (Staff).
   Each row contains a username and level (training or trained). SkyBot derives email
