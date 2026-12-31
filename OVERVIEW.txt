@@ -4,6 +4,7 @@ SkyBot WebEx - File Overview
 ENTRY POINT
 -----------
 webex_main.py
+  ping shows the hostname, skybot.service, and systemd’s main-process start time.
   Main bot logic. Contains the SkyBotWebEx class with all command handlers (_cmd_*)
   and scheduled jobs. Starts the Flask webhook server and APScheduler on launch.
   The admin hours command reads the shift log and DMs a weekly breakdown and total.

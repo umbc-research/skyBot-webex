@@ -3,6 +3,7 @@ SkyBot WebEx - TODO
 
 PROGRESS UPDATE - 2026-12-31
 ----------------------------
+  - ping reports the hostname, system service name, and most recent service start time.
   - operator add USERNAME starts new operators as trainees. Legacy trained or unspecified levels map to beginner. Admins set experience with operator level USERNAME LEVEL.
   - Operators show four experience levels. Admins can mention the crew in Shift Calling using @operators.
   - Add admin commands for full guest and team removal and for repairing missing space access.

@@ -224,7 +224,7 @@ Y2lzY29zcGFyazov...,2026-06-29,1,0,0   ← day 1 (today)
 
 | Command | What it does |
 |---|---|
-| `ping` | Replies with the hostname running the bot |
+| `ping` | Shows the hostname, `skybot.service`, and the current service start time from systemd. A manual run reports that service timing is unavailable |
 | `help` | Plain-language guide for everyone: weather, sessions/shifts, what the bot does automatically |
 | `help admins` | Lists all admin commands |
 | `graph` | Sends the NOAA 48-hour weather forecast image |

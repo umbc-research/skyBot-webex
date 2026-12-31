@@ -13,6 +13,7 @@ import re
 import secrets
 import shutil
 import socket
+import subprocess
 import datetime
 import logging
 from decimal import Decimal, DecimalException
@@ -531,7 +532,26 @@ class SkyBotWebEx:
     def _cmd_ping(self, room_id: str, parent_id: str = None):
         """Handle ping command."""
         hostname = socket.getfqdn(socket.gethostname())
-        self.client.send_message(room_id, f"O lord, he runnin on {hostname}", parent_id=parent_id)
+        reply = f"O lord, he runnin on {hostname}"
+        invocation = os.getenv("INVOCATION_ID")
+        if invocation:
+            unit = "skybot.service"
+            status = f"{unit} start time unavailable"
+            try:
+                result = subprocess.run(
+                    ["systemctl", "show", "-p", "InvocationID", "-p", "ExecMainStartTimestamp", unit],
+                    capture_output=True, text=True, check=True, timeout=2,
+                )
+                properties = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+                started = properties.get("ExecMainStartTimestamp")
+                if properties.get("InvocationID") == invocation and started:
+                    status = f"{unit} started {started}"
+            except (OSError, subprocess.SubprocessError):
+                logging.getLogger(__name__).warning("Could not read %s start time", unit, exc_info=True)
+            reply += f"\n{status}"
+        else:
+            reply += "\nSystem service start time unavailable for this run."
+        self.client.send_message(room_id, reply, parent_id=parent_id)
 
     def _cmd_help(self, room_id: str, parent_id: str = None, admins: bool = False):
         """Handle help (everyone) and help admins (admin-only commands)."""
@@ -624,7 +644,7 @@ class SkyBotWebEx:
                 "- Around 3:05 pm it checks tonight again and cancels the session if the weather turned bad.\n"
                 "- A night counts as clear when cloud cover averages 30% or less over a four-hour stretch between sunset and sunrise.\n\n"
                 "**Other**\n"
-                "- `ping` - Check that skyBot is awake\n"
+                "- `ping` - Show SkyBot’s host, system service name, and last service start time\n"
                 "- `help` - Show this message\n"
                 "- `help admins` - All admin commands\n\n"
                 f"{ai_help}"

@@ -682,6 +682,34 @@ def test_command_logging_and_details():
     assert "delivered" not in out.getvalue()
 
 
+def test_ping_service_start():
+    import subprocess
+
+    bot = make_bot(WED, clear=True)
+    timestamp = "Thu 2026-12-31 11:21:47 EST"
+    properties = f"InvocationID=bot-run\nExecMainStartTimestamp={timestamp}\n"
+    with patch.dict(os.environ, {"INVOCATION_ID": "bot-run"}), \
+            patch("subprocess.run") as query, patch.object(bot.client, "send_message") as send, \
+            patch.object(webex_main.socket, "getfqdn", return_value="obs-web"):
+        query.return_value.stdout = properties
+        bot.handle_message("ROOM", "skyBot ping", "student@umbc.edu", parent_id="THREAD")
+        send.assert_called_once_with("ROOM", f"O lord, he runnin on obs-web\nskybot.service started {timestamp}",
+                                     parent_id="THREAD")
+        assert "skybot.service" in query.call_args.args[0]
+        query.side_effect = subprocess.TimeoutExpired("systemctl", 2)
+        bot.handle_message("ROOM", "ping", "student@umbc.edu")
+        assert "start time unavailable" in send.call_args.args[1]
+        query.side_effect = None
+        query.return_value.stdout = properties.replace("bot-run", "other-run")
+        bot.handle_message("ROOM", "ping", "student@umbc.edu")
+        assert timestamp not in send.call_args.args[1]
+        del os.environ["INVOCATION_ID"]
+        query.reset_mock()
+        bot.handle_message("ROOM", "ping", "student@umbc.edu")
+        assert "O lord, he runnin on obs-web" in send.call_args.args[1]
+        query.assert_not_called()
+
+
 def test_leave_space_command():
     from webex_client import WebExClient
 
@@ -1722,7 +1750,7 @@ def test_member_onboarding_and_directory():
     assert "guest@example.org" not in create[2]["operator_emails"]
     roster = run("roster", "manual@umbc.edu")
     assert "roster** (3)" in roster and "manual — General member" in roster
-    assert "mod — Operator · Trainee, Admin" in roster and "guest — External member" in roster
+    assert "mod — Operator · Trainee | Admin" in roster and "guest — External member" in roster
     assert "@" not in roster and "bot —" not in roster
     assert run("external", "manual@umbc.edu") == "**External members** (1)\nguest"
     assert "manual" not in run("operators") and "guest" not in run("operators")
@@ -2155,6 +2183,7 @@ if __name__ == "__main__":
     test_obs_ai_space_and_guardrails()
     test_obs_ai_gateway_failures()
     test_obs_ai_dokuwiki_page_search()
+    test_ping_service_start()
     test_leave_space_command()
     test_roster_command()
     test_operator_commands_and_training_pairs()

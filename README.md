@@ -147,7 +147,7 @@ Environment=PYTHONUNBUFFERED=1
 WantedBy=multi-user.target
 ```
 
-Follow the log with `sudo journalctl -u <service name> -f`.
+Send `@skyBot ping` to see the hostname and when systemd started the current `skybot.service` process, including the server’s time zone. Follow its log with `sudo journalctl -u skybot -f`.
 
 ## Tests
 
