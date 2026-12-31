@@ -307,9 +307,9 @@ Require the sender's WebEx account to have admin access.
 | `member remove USERNAME` or `member remove EMAIL` | Fully removes a teammate, including someone added directly in Webex. Revokes the staff team membership, configured roster spaces, visible observing sessions, and all SkyBot roles. |
 | `member add USERNAME` | Adds the UMBC user to the staff team and General, Events, Training, and Obs AI. Repeat to retry missing invitations. |
 | `external add EMAIL` | Adds the guest to the staff team, General, and existing observing-session spaces. Guests can post. Retries use the rooms from the first add. Future sessions receive no automatic guest invitations. |
-| `operator add USERNAME` | Starts a new operator at training (shown as Trainee) and adds them to Observatory-General (Staff) using `USERNAME@umbc.edu`. Joining includes General. SkyBot also invites them to Obs AI, Events, Shift Calling, Shift Trading, and Training. Repeat to retry missing memberships at the existing roster level. |
+| `operator add USERNAME` | Starts a new operator as a trainee and adds them to Observatory-General (Staff) using `USERNAME@umbc.edu`. Joining includes General. SkyBot also invites them to Obs AI, Events, Shift Calling, Shift Trading, and Training. Repeat to retry missing memberships at the existing roster level. |
 | `operator remove USERNAME` | Removes a trained operator or trainee from the roster. They keep their Webex team membership and existing assignments. |
-| `operator level USERNAME training\|beginner\|intermediate\|expert` | Changes an operator's level |
+| `operator level USERNAME trainee\|beginner\|intermediate\|expert` | Changes an operator's level |
 | `link session YYYY-MM-DD SPACE_ID` | Re-links the bot to an existing session space (recovery if sessions.csv is out of sync) |
 | `event add\|cancel YYYY-MM-DD HH:MM[-HH:MM] <title>` | Adds or cancels an observatory event (open house, tour, etc.) on the Events space |
 
@@ -363,7 +363,7 @@ Nobody can hold both shifts of a pair on the same night (ES1/ES2, MS1/MS2, GS1/G
 
 Each pair can have at most one trainee. Weekly schedule edits check the recurring
 assignments and any upcoming one-night changes they affect. Claims and trades check who's assigned
-on the requested night. Changing someone to `training` requires fixing any conflicting upcoming
+on the requested night. Changing someone to `trainee` requires fixing any conflicting upcoming
 assignments in the current or next cycle first.
 
 Only open shifts ("Operator needed") can be claimed; an assigned shift is refused with a pointer to `trade`. The sender is added to the session space, an announcement is posted there with the updated roster, and the sender gets a confirmation.
@@ -552,8 +552,8 @@ Use a roster add command to enroll a returning teammate.
 
 SkyBot creates this git-ignored file on its first startup with the existing entries
 in `data/operators.csv`. The seed needs one UMBC username per row. Both files accept
-an optional level (`training`, `beginner`, `intermediate`, or `expert`). The roster displays
-`training` as **Trainee**. Older `trained` rows and rows with no level appear as **Trained (level unassigned)**.
+an optional level (`trainee`, `beginner`, `intermediate`, or `expert`). The roster displays
+`training` as **Trainee**. Older `trained` rows and rows with no level appear as **Beginner**.
 An admin can assign experience with `operator level USERNAME LEVEL`.
 SkyBot derives each email as `username@umbc.edu` and ignores email columns in older
 files. The live roster is saved as `username,level`. Changes made through `operator add`, `operator level`, and `operator remove`

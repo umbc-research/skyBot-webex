@@ -1094,7 +1094,7 @@ def test_roster_command():
     bot.handle_message("R", "operators", "anyone@umbc.edu")
     text = bot.client.sent[-1][1]
     assert "Admins" not in text
-    assert "**Trained (level unassigned)** (2)\nbroslin1, solson1" in text, text
+    assert "**Beginner** (2)\nbroslin1, solson1" in text, text
     assert "**Trainee** (0)\nnone" in text, text
     assert "@" not in text, "usernames only, no emails"
 
@@ -1472,7 +1472,7 @@ def test_operator_commands_and_training_pairs():
         assert "permission" in run("operator add a", "legacy@umbc.edu")
         assert "permission" in run("operator level legacy training", "legacy@umbc.edu")
         assert "operator add USERNAME`" in run("operator add a expert")
-        assert "training|beginner|intermediate|expert" in run("operator level a unknown")
+        assert "trainee|beginner|intermediate|expert" in run("operator level a unknown")
         assert "a@umbc.edu" not in bot._operator_levels()
         assert "valid UMBC username" in run("operator add a@umbc.edu")
         assert "not on the roster" in run("operator level a training")
@@ -1485,7 +1485,7 @@ def test_operator_commands_and_training_pairs():
         assert "Operator · Beginner" in run("operator level c beginner")
         assert "already on the roster" in run("operator add a")
         roster = run("operators", "student@umbc.edu")
-        assert "**Beginner** (1)\nc" in roster and "**Trained (level unassigned)** (1)\nlegacy" in roster
+        assert "**Beginner** (2)\nc, legacy" in roster
         assert "**Trainee** (2)\na, b" in roster and "@" not in roster
 
         # A cycle's weekly assignments reject two trainees and accept a trained partner.
@@ -1517,10 +1517,10 @@ def test_operator_commands_and_training_pairs():
         assert "2026-07-20" in run("operator level b training")
         bot = _cycle_bot(tmp)
         roster = run("operators", "student@umbc.edu")
-        assert "**Beginner** (2)\nb, c" in roster and "**Trained (level unassigned)** (1)\nlegacy" in roster
+        assert "**Beginner** (3)\nb, c, legacy" in roster
         assert "**Trainee** (1)\na" in roster
         with open(bot.operators_path) as f:
-            assert f.read().splitlines() == ["a,training", "b,beginner", "c,beginner", "legacy,trained"]
+            assert f.read().splitlines() == ["a,trainee", "b,beginner", "c,beginner", "legacy,beginner"]
 
 
 def test_operator_experience_and_mentions():
@@ -1536,6 +1536,8 @@ def test_operator_experience_and_mentions():
         assert "Operator · Trainee" in run(f"operator add {level[0]}")
         if level != "Training":
             assert f"Operator · {level}" in run(f"operator level {level[0]} {level}")
+    assert "Operator · Trainee" in run("operator level i trainee")
+    assert "Use `operator add" in run("operator level i trained")
     assert "Operator · Expert" in run("operator level i EXPERT")
     assert "**Expert** (2)\ne, i" in run("operators")
     assert "**Intermediate** (0)" in run("operators")
@@ -1614,12 +1616,12 @@ def test_operator_team_membership():
         assert not memberships.mock_calls
         memberships.create.side_effect = RuntimeError("Webex unavailable")
         assert "Retry with `operator add jane`" in run("operator add Jane")
-        assert bot._operator_levels() == {"jane@umbc.edu": "training"}
+        assert bot._operator_levels() == {"jane@umbc.edu": "trainee"}
         memberships.create.assert_called_once_with(teamId="STAFF", personEmail="jane@umbc.edu", isModerator=False)
 
         memberships.create.side_effect = None
         assert "Observatory-General (Staff)" in run("operator add jane")
-        assert bot._operator_levels()["jane@umbc.edu"] == "training"
+        assert bot._operator_levels()["jane@umbc.edu"] == "trainee"
         assert memberships.create.call_count == 2
         memberships.reset_mock()
         memberships.list.return_value = [types.SimpleNamespace(personEmail="JACK@umbc.edu")]
@@ -1880,7 +1882,7 @@ def test_remove_operator():
         assert set(bot._operator_levels()) == {"legacy@umbc.edu", "new@umbc.edu"}
         assert "Removed new" in run("skyBot OPERATOR REMOVE New")
         assert "not on the roster" in run("operator remove new")
-        assert _cycle_bot(tmp)._operator_levels() == {"legacy@umbc.edu": "trained"}
+        assert _cycle_bot(tmp)._operator_levels() == {"legacy@umbc.edu": "beginner"}
         assert "Removed legacy" in run("operator remove legacy")
         assert os.path.isfile(bot.operators_path) and not bot._operator_levels()
 
@@ -1891,12 +1893,13 @@ def test_operator_roster_seeds_on_first_startup():
         os.mkdir(data)
         seed = os.path.join(data, "operators.csv")
         with open(seed, "w") as f:
-            f.write("legacy,unused@example.org,training\ncurrent\n")
+            f.write("legacy,unused@example.org,training\ncurrent\nblank,\nold,trained\n")
         FakeDate._today = WED
         with patch.object(webex_main, "WEBEX_DIR", tmp), patch.object(webex_main, "WebExClient") as client:
             client.return_value = FakeClient()
             bot = SkyBotWebEx()
-            expected = {"current@umbc.edu": "trained", "legacy@umbc.edu": "training"}
+            expected = {"current@umbc.edu": "beginner", "legacy@umbc.edu": "trainee",
+                        "blank@umbc.edu": "beginner", "old@umbc.edu": "beginner"}
             assert bot._operator_levels() == expected
             with open(seed, "a") as f:
                 f.write("other,other@umbc.edu\n")

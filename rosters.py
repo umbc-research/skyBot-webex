@@ -4,15 +4,8 @@ import csv
 import os
 import tempfile
 
-TRAINING = "training"
-OPERATOR_LEVELS = (TRAINING, "beginner", "intermediate", "expert")
-LEGACY_TRAINED = "trained"
-
-
-def level_label(level):
-    if level == TRAINING:
-        return "Trainee"
-    return "Trained (level unassigned)" if level == LEGACY_TRAINED else level.capitalize()
+TRAINEE = "trainee"
+OPERATOR_LEVELS = (TRAINEE, "beginner", "intermediate", "expert")
 
 
 def operator_email(username):
@@ -30,10 +23,12 @@ def read_operators(path):
                 username, *fields = (field.strip().lower() for field in row)
                 if fields and "@" in fields[0]:
                     fields = fields[1:]
-                level = fields[0] if fields else LEGACY_TRAINED
-                if level == "trainee":
-                    level = TRAINING
-                if len(fields) > 1 or level not in (*OPERATOR_LEVELS, LEGACY_TRAINED):
+                level = fields[0] if fields else ""
+                if level in ("", "trained"):
+                    level = "beginner"
+                elif level == "training":
+                    level = TRAINEE
+                if len(fields) > 1 or level not in OPERATOR_LEVELS:
                     raise ValueError(f"Invalid roster row for {username}")
                 operators[username] = level
     except FileNotFoundError:

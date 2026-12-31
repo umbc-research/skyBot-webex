@@ -28,7 +28,7 @@ from apscheduler.triggers.cron import CronTrigger
 from webex_client import STAFF_TEAM, WebExClient, normalize_room_id
 from ai_gateway import AIGateway, GatewayError
 from wiki_pages import PAGES_ROOT, find_excerpts
-from rosters import LEGACY_TRAINED, OPERATOR_LEVELS, TRAINING, level_label, operator_email, read_operators, save_roster
+from rosters import OPERATOR_LEVELS, TRAINEE, operator_email, read_operators, save_roster
 from session_manager import SessionManager, SessionStateManager
 from events_manager import EventsManager
 from webhook_server import app, set_bot
@@ -563,7 +563,7 @@ class SkyBotWebEx:
                 "- `hours USERNAME YYYY-MM-DD` - Get a DM with logged shift hours for the Sunday–Saturday week containing that date\n"
                 "- `operator add username` - Add a new operator as a trainee to the roster, staff team, and operator spaces\n"
                 "- `operator remove username` - Remove someone from the operator roster and keep their Webex team membership\n"
-                "- `operator level username training|beginner|intermediate|expert` - Change an existing operator's level\n"
+                "- `operator level username trainee|beginner|intermediate|expert` - Change an existing operator's level\n"
                 "- `schedule [next] mon ES1 username` - Change this cycle's weekly schedule, or the next cycle's with `next` (you can also name any date inside a cycle)\n"
                 "- `trade YYYY-MM-DD SHIFT email` - Move any shift to someone else, even if it isn't yours\n"
                 "- `drop YYYY-MM-DD SHIFT` - Open up any shift and ask for coverage\n"
@@ -667,11 +667,8 @@ class SkyBotWebEx:
             msg = section("Admins", {email.split('@')[0].lower() for email in self.admins})
         elif cmd == 'operators':
             operators = read_operators(self.operators_path)
-            levels = list(OPERATOR_LEVELS)
-            if LEGACY_TRAINED in operators.values():
-                levels.append(LEGACY_TRAINED)
-            msg = "\n\n".join(section(level_label(level), (name for name, role in operators.items() if role == level))
-                              for level in levels)
+            msg = "\n\n".join(section(level.capitalize(), (name for name, role in operators.items() if role == level))
+                              for level in OPERATOR_LEVELS)
         else:
             members = self.client.staff_member_emails()
             guests = self._external_sessions()
@@ -688,7 +685,7 @@ class SkyBotWebEx:
                     if email in guests:
                         roles.append("External member")
                     if email in operators:
-                        roles.append(f"Operator · {level_label(operators[email])}")
+                        roles.append(f"Operator · {operators[email].capitalize()}")
                     if email in admins:
                         roles.append("Admin")
                     lines.append(f"- {email.split('@')[0]} — {', '.join(roles) or 'General member'}")
@@ -965,11 +962,12 @@ class SkyBotWebEx:
             self._cmd_remove_operator(room_id, args, parent_id)
             return
         adding = len(args) == 3 and args[1] == 'add'
-        changing = len(args) == 4 and args[1] == 'level' and args[3] in OPERATOR_LEVELS
+        requested_level = TRAINEE if args[-1] == 'training' else args[-1]
+        changing = len(args) == 4 and args[1] == 'level' and requested_level in OPERATOR_LEVELS
         if not (adding or changing):
             self.client.send_message(
                 room_id, "Use `operator add USERNAME`, `operator remove USERNAME`, or "
-                "`operator level USERNAME training|beginner|intermediate|expert`.", parent_id=parent_id
+                "`operator level USERNAME trainee|beginner|intermediate|expert`.", parent_id=parent_id
             )
             return
 
@@ -982,10 +980,10 @@ class SkyBotWebEx:
         if changing and previous is None:
             self.client.send_message(room_id, f"{username} is not on the roster.", parent_id=parent_id)
             return
-        level = (previous or TRAINING) if adding else args[3]
+        level = (previous or TRAINEE) if adding else requested_level
 
-        if level == TRAINING and previous != TRAINING:
-            trainees = {operator_email(name) for name, status in roster.items() if status == TRAINING}
+        if level == TRAINEE and previous != TRAINEE:
+            trainees = {operator_email(name) for name, status in roster.items() if status == TRAINEE}
             conflict = self._training_level_conflict(operator_email(username), trainees)
             if conflict:
                 date, first, second = conflict
@@ -1000,7 +998,7 @@ class SkyBotWebEx:
         else:
             roster[username] = level
             save_roster(self.operators_path, roster.items())
-            reply = f"{username} is now listed as Operator · {level_label(level)}."
+            reply = f"{username} is now listed as Operator · {level.capitalize()}."
 
         if adding:
             spaces = self._operator_spaces()
@@ -1335,8 +1333,8 @@ class SkyBotWebEx:
             return (f"{username} already has {partner_shift} on {day_name}s in this cycle, which overlaps "
                     f"{shift_s}. Nobody can hold both shifts of a pair.")
 
-        trainees = {operator_email(name) for name, status in operators.items() if status == TRAINING}
-        if level == TRAINING and str(partner_email).lower() in trainees:
+        trainees = {operator_email(name) for name, status in operators.items() if status == TRAINEE}
+        if level == TRAINEE and str(partner_email).lower() in trainees:
             return (f"{partner_shift} on {day_name}s already has a trainee. "
                     f"Only one trainee can be assigned to the {shift_s}/{partner_shift} pair.")
 
@@ -1348,7 +1346,7 @@ class SkyBotWebEx:
             if email == holder.lower():
                 return (f"{username} already has {partner_shift} on {date}, which overlaps {shift_s}. "
                         "Nobody can hold both shifts of a pair.")
-            if level == TRAINING and holder.lower() in trainees:
+            if level == TRAINEE and holder.lower() in trainees:
                 return (f"{partner_shift} on {date} already has a trainee. "
                         f"Only one trainee can be assigned to the {shift_s}/{partner_shift} pair.")
         return None
@@ -1912,7 +1910,7 @@ class SkyBotWebEx:
         if partner_email == email:
             return (f"{subject} {partner} on {date}, which overlaps {shift}. "
                     "Nobody can hold both shifts of a pair.")
-        if levels.get(email) == levels.get(partner_email) == TRAINING:
+        if levels.get(email) == levels.get(partner_email) == TRAINEE:
             return (f"{partner} on {date} already has a trainee. "
                     f"Only one trainee can be assigned to the {shift}/{partner} pair.")
         return None

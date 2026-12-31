@@ -62,7 +62,7 @@ A retry uses those same rooms. Later sessions receive no automatic guest invitat
 Shift eligibility comes from the operator and admin lists.
 
 Admins add a new trainee with `@skyBot operator add username`. To change an existing operator’s
-experience, use `@skyBot operator level username LEVEL`. Choose `training`, `beginner`,
+experience, use `@skyBot operator level username LEVEL`. Choose `trainee`, `beginner`,
 `intermediate`, or `expert`. For example, `@skyBot operator level jane beginner` moves Jane to Beginner. SkyBot uses `username@umbc.edu`
 to add the operator to **Observatory-General (Staff)** as a team member. Joining the team includes General. SkyBot also invites the operator to
 Obs AI, Events, Shift Calling, Shift Trading, and Training. Set `WEBEX_TRAINING_SPACE_ID` in
@@ -70,7 +70,7 @@ Obs AI, Events, Shift Calling, Shift Trading, and Training. Set `WEBEX_TRAINING_
 configured IDs. SkyBot must have permission to invite people to each space. The reply lists
 confirmed spaces and any still needed. Repeat `operator add` to retry at the saved roster level. The `operators` command groups the crew by experience:
 **Trainee**, **Beginner**, **Intermediate**, and **Expert**. Older `training` entries appear as trainees.
-Operators previously marked `trained` appear under **Trained (level unassigned)** until an admin assigns a level. Each shift pair (ES1/ES2, MS1/MS2, GS1/GS2)
+Operators previously marked `trained` or listed without a level appear under **Beginner**. Each shift pair (ES1/ES2, MS1/MS2, GS1/GS2)
 can have at most one trainee.
 
 ### Removing a teammate
