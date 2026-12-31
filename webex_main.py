@@ -119,6 +119,8 @@ class SkyBotWebEx:
         self.shift_trading_space_id = normalize_room_id(os.getenv("WEBEX_SHIFT_TRADING_SPACE_ID"))
         self.events_space_id = normalize_room_id(os.getenv("WEBEX_EVENTS_SPACE_ID"))
         self.training_space_id = normalize_room_id(os.getenv("WEBEX_TRAINING_SPACE_ID"))
+        self.observing_plans = ("Observing Plans", normalize_room_id(os.getenv("WEBEX_OBSERVING_PLANS_SPACE_ID")))
+        self.crew_lounge = ("Crew Lounge", normalize_room_id(os.getenv("WEBEX_CREW_LOUNGE_SPACE_ID")))
         self.ai_space_id = normalize_room_id(os.getenv("OBS_AI_SPACE"))
         self.ai_transcript_path = os.path.join(WEBEX_DIR, "data/obs_ai.jsonl")
         self.ai_gateway = None
@@ -573,8 +575,8 @@ class SkyBotWebEx:
                 "- `leave space` - Remove SkyBot from the group space where you send this command\n\n"
                 "**Team membership**\n"
                 "- `permissions true-up` - Restore missing roster space access and report any invitations that still need attention\n"
-                "- `member add username` - Add a general member to General, Events, Training, and Obs AI\n"
-                "- `external add email` - Add a guest to General and existing observing-session spaces. Guests can read and post.\n"
+                "- `member add username` - Add a general member to General, Events, Training, Obs AI, and Crew Lounge\n"
+                "- `external add email` - Add a guest to General, Observing Plans, and existing observing-session spaces. Guests can read and post.\n"
                 "- `external remove email` - Remove a registered guest from the team, their guest spaces, and SkyBot roles\n"
                 "- `member remove username|email` - Remove a teammate from the team, roster-managed spaces, and SkyBot roles\n"
                 "- Only the Director can fully remove an admin. The Director is protected.\n\n"
@@ -622,8 +624,8 @@ class SkyBotWebEx:
                 "- `operators` - Telescope crew, grouped by experience: trainee, beginner, intermediate, and expert\n"
                 "- `admins` - People who can manage SkyBot\n"
                 "- `external` - Guests on the staff team\n"
-                "General members join General, Events, Training, and Obs AI. Operators also join Shift Calling and Shift Trading. "
-                "Guests join General and can post in observing sessions that already exist when they are added.\n\n"
+                "General members join General, Events, Training, and Obs AI. Operators also join Shift Calling and Shift Trading. Operators, admins, and guests join Observing Plans. "
+                "All members join Crew Lounge for general chatter and updates. Guests join General and can post in observing sessions that already exist when they are added.\n\n"
                 "**Shift schedule**\n"
                 "- `schedule` - The schedule for this cycle (about a month), plus any one-night changes. `schedule next` shows the next cycle\n"
                 f"- `claim {tomorrow} GS1` - Take a shift that has no operator yet\n"
@@ -807,7 +809,7 @@ class SkyBotWebEx:
 
     def _operator_spaces(self):
         return self._general_spaces() + [("Shift Calling", self.shift_calling_space_id),
-                                        ("Shift Trading", self.shift_trading_space_id)]
+                                        ("Shift Trading", self.shift_trading_space_id), self.observing_plans]
 
     @_with_session_lock
     def _cmd_true_up(self, room_id, parent_id):
@@ -818,9 +820,10 @@ class SkyBotWebEx:
         failures = []
         added = 0
         pending_removals = {e for e, state in self._removal_states().items() if state != "removed"}
-        people = (members | operators.keys() | guests.keys()) - pending_removals
+        team_people = members | operators.keys() | guests.keys()
+        people = (team_people | set(self.admins)) - pending_removals
         for email in sorted(people):
-            if email not in members:
+            if email in team_people and email not in members:
                 try:
                     self.client.ensure_staff_team_member(email)
                 except Exception:
@@ -829,13 +832,13 @@ class SkyBotWebEx:
                     continue
             if email in operators:
                 spaces = self._operator_spaces()
-            elif email in guests:
-                spaces = []
             else:
-                spaces = self._general_spaces()
+                spaces = self._general_spaces() if email in members and email not in guests else []
+                if email in guests or email in self.admins:
+                    spaces.append(self.observing_plans)
             if email in guests:
                 spaces += [(sessions[r], r) for r in guests[email] if r in sessions]
-            _, pending, invitations = self._ensure_spaces(email, spaces)
+            _, pending, invitations = self._ensure_roster_spaces(email, spaces)
             added += invitations
             if pending:
                 failures.append(f"{email.split('@')[0]} — {', '.join(pending)}")
@@ -879,7 +882,7 @@ class SkyBotWebEx:
                 if email not in guests:
                     guests[email] = sorted(rooms)
                     save_roster(self.external_path, ((guest, *ids) for guest, ids in guests.items()))
-                spaces = [(rooms[r], r) for r in guests[email] if r in rooms]
+                spaces = [(rooms[r], r) for r in guests[email] if r in rooms] + [self.observing_plans]
             else:
                 email = operator_email(args[2])
                 spaces = self._general_spaces()
@@ -904,11 +907,11 @@ class SkyBotWebEx:
         self._set_removal_state(email, "pending_guest" if external else "pending_member")
         sessions = self.client.staff_session_spaces()
         if external and not is_operator:
-            spaces = [(sessions[r], r) for r in guests.get(email, []) if r in sessions]
+            spaces = [(sessions[r], r) for r in guests.get(email, []) if r in sessions] + [self.observing_plans]
         else:
             spaces = self._operator_spaces() + [(title, room) for room, title in sessions.items()]
         pending = []
-        for name, space_id in spaces:
+        for name, space_id in (*spaces, self.crew_lounge):
             if space_id and not self.client.remove_person_from_space(space_id, email):
                 pending.append(name)
         if pending:
@@ -972,6 +975,13 @@ class SkyBotWebEx:
             save_roster(self.admins_path, ((address,) for address in admins - {DIRECTOR_EMAIL}))
             self.admins = sorted(admins)
 
+        if action == 'add':
+            confirmed, pending, _ = self._ensure_roster_spaces(email, [self.observing_plans])
+            if confirmed:
+                reply += f" Confirmed spaces: {', '.join(confirmed)}."
+            if pending:
+                reply += f" Still needed: {', '.join(pending)}. Retry with `permissions true-up`."
+
         self.client.send_message(room_id, reply, parent_id=parent_id)
 
     @_with_session_lock
@@ -1034,18 +1044,19 @@ class SkyBotWebEx:
             return f"SkyBot could not confirm membership in {STAFF_TEAM}. {retry}"
 
         self._set_removal_state(email, None)
-        confirmed, pending, _ = self._ensure_spaces(email, spaces)
+        confirmed, pending, _ = self._ensure_roster_spaces(email, spaces)
+        confirmed.insert(0, "General")  # Included with staff team membership.
         reply = f"Joined {STAFF_TEAM}. Confirmed spaces: {', '.join(confirmed)}."
         if pending:
             reply += f" Still needed: {', '.join(pending)}. {retry}"
         return reply
 
-    def _ensure_spaces(self, email, spaces):
-        # Webex adds every team member to its General space.
-        confirmed = ["General"]
+    def _ensure_roster_spaces(self, email, spaces):
+        """Ensure role-specific spaces plus Crew Lounge for every roster member."""
+        confirmed = []
         pending = []
         added = 0
-        for name, room_id in spaces:
+        for name, room_id in (*spaces, self.crew_lounge):
             if not room_id:
                 pending.append(f"{name} (space ID missing)")
                 continue

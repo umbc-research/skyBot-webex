@@ -121,6 +121,8 @@ def make_bot(today, clear):
     bot.state = SessionStateManager(filepath=os.path.join(TMPDIR, "sessions.csv"))
     bot.report_path = os.path.join(TMPDIR, "report.txt")
     bot.events_space_id = None
+    bot.observing_plans = ("Observing Plans", "PLANS")
+    bot.crew_lounge = ("Crew Lounge", "LOUNGE")
     bot.training_space_id = None
     bot.shift_calling_space_id = "OBS_SESS"
     bot.shift_trading_space_id = None
@@ -1687,14 +1689,18 @@ def test_operator_space_memberships():
             return bot.client.sent[-1][1]
 
         reply = add()
-        assert joined == {"AI", "TRADING", "TRAINING", "OBS_SESS"}
+        assert joined == {"AI", "TRADING", "TRAINING", "OBS_SESS", "PLANS", "LOUNGE"}
         assert "General" in reply and "Events" in reply and "retry" in reply.lower()
         bot.events_space_id = "OK_EVENTS"
         reply = add()
         assert "Training" in reply and "retry" not in reply.lower()
-        assert "OK_EVENTS" in joined and memberships.create.call_count == 4
+        assert "OK_EVENTS" in joined and memberships.create.call_count == 6
         bot.training_space_id = None
         assert "Training (space ID missing)" in add()
+        bot.crew_lounge = ("Crew Lounge", None)
+        bot.observing_plans = ("Observing Plans", None)
+        reply = add()
+        assert "Crew Lounge (space ID missing)" in reply and "Observing Plans (space ID missing)" in reply
 
 
 def test_member_onboarding_and_directory():
@@ -1733,17 +1739,19 @@ def test_member_onboarding_and_directory():
     assert "General, Events, Training, Obs AI" in run("member add MANUAL")
     bot.client.ensure_staff_team_member.assert_called_once_with("manual@umbc.edu")
     invited = bot.client.ensure_space_member
-    assert [c.args for c in invited.call_args_list] == [(r, "manual@umbc.edu") for r in ("EVENTS", "TRAINING", "AI")]
+    assert [c.args for c in invited.call_args_list] == [(r, "manual@umbc.edu") for r in ("EVENTS", "TRAINING", "AI", "LOUNGE")]
     invited.reset_mock()
     invited.side_effect = RuntimeError("room unavailable")
     assert "Still needed: Obs Ses 2026-07-01" in run("external add Guest@example.org")
-    invited.assert_called_once_with("NIGHT", "guest@example.org")
+    assert [c.args for c in invited.call_args_list] == [(r, "guest@example.org") for r in
+                                                      ("NIGHT", "PLANS", "LOUNGE")]
 
     rooms.append(types.SimpleNamespace(id="LATER", title="Obs Ses 2026-07-03", teamId="STAFF"))
     invited.reset_mock()
     invited.side_effect = None
     assert "Still needed" not in run("external add guest@example.org")
-    invited.assert_called_once_with("NIGHT", "guest@example.org")
+    assert [c.args for c in invited.call_args_list] == [(r, "guest@example.org") for r in
+                                                      ("NIGHT", "PLANS", "LOUNGE")]
     del bot._create_session_thread
     bot._create_session_thread(1, _current_wc)
     create = next(c for c in bot.session_manager.calls if c[0] == "create_session_space")
@@ -1880,9 +1888,10 @@ def test_permissions_true_up():
     client.staff_member_emails.assert_not_called()
     assert "op — Shift Trading" in run("mod@umbc.edu")
     client.ensure_staff_team_member.assert_called_once_with("op@umbc.edu")
-    assert {r for r, e in joined if e == "member@umbc.edu"} == {"EVENTS", "TRAINING", "AI"}
-    assert {r for r, e in joined if e == "guest@example.org"} == {"ORIGINAL"}
-    assert {r for r, e in joined if e == "op@umbc.edu"} == {"EVENTS", "TRAINING", "AI", "CALL", "ORIGINAL"}
+    assert {r for r, e in joined if e == "member@umbc.edu"} == {"EVENTS", "TRAINING", "AI", "LOUNGE"}
+    assert {r for r, e in joined if e == "mod@umbc.edu"} == {"PLANS", "LOUNGE"}
+    assert {r for r, e in joined if e == "guest@example.org"} == {"ORIGINAL", "PLANS", "LOUNGE"}
+    assert {r for r, e in joined if e == "op@umbc.edu"} == {"EVENTS", "TRAINING", "AI", "CALL", "ORIGINAL", "PLANS", "LOUNGE"}
     denied.clear()
     assert "Added 1 missing" in run("mod@umbc.edu")
     assert "Added 0 missing" in run("mod@umbc.edu")
@@ -1938,7 +1947,9 @@ def test_director_manages_admins():
     FakeDate._today = WED
     with tempfile.TemporaryDirectory() as tmp, patch.object(webex_main, "WEBEX_DIR", tmp), \
             patch.object(webex_main, "WebExClient") as client, \
-            patch.dict(os.environ, {"ADMINS": "Legacy@umbc.edu, guest@example.org"}):
+            patch.dict(os.environ, {"ADMINS": "Legacy@umbc.edu, guest@example.org",
+                                           "WEBEX_OBSERVING_PLANS_SPACE_ID": "PLANS",
+                                           "WEBEX_CREW_LOUNGE_SPACE_ID": "LOUNGE"}):
         os.mkdir(os.path.join(tmp, "data"))
         client.side_effect = lambda **kwargs: FakeClient()
         bot = SkyBotWebEx()
@@ -1957,6 +1968,8 @@ def test_director_manages_admins():
         assert not os.path.exists(bot.admins_path)
 
         assert "now an admin" in run("admin add NEW")
+        assert [c.args for c in bot.client.ensure_space_member.call_args_list] == [
+            ("PLANS", "new@umbc.edu"), ("LOUNGE", "new@umbc.edu")]
         assert "already an admin" in run("admin add new")
         assert "Operator · Trainee" in run("operator add helper", "new@umbc.edu")
         assert "Only the Director" in run("admin remove legacy", "new@umbc.edu")

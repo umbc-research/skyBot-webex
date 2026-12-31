@@ -48,13 +48,16 @@ Webex notification settings determine whether each person receives an alert.
 
 | Admin command | Spaces SkyBot invites the person to |
 |---|---|
-| `member add USERNAME` | General, Events, Training, Obs AI |
-| `operator add USERNAME` | General, Events, Training, Obs AI, Shift Calling, Shift Trading |
-| `external add EMAIL` | General and the existing observing-session spaces in the staff team when first added |
+| `admin add USERNAME` (Director only) | Observing Plans, Crew Lounge |
+| `member add USERNAME` | General, Events, Training, Obs AI, Crew Lounge |
+| `operator add USERNAME` | General, Events, Training, Obs AI, Shift Calling, Shift Trading, Observing Plans, Crew Lounge |
+| `external add EMAIL` | General, Crew Lounge, Observing Plans, and the existing observing-session spaces in the staff team when first added |
 
-To repair missing access after a permission or configuration change, send `@skyBot permissions true-up`
-as an admin. It checks current team members and the saved operator and guest lists, applies the
-invitations above, and replies once with the number of space memberships added and any failures.
+In the server’s `.env`, set `WEBEX_OBSERVING_PLANS_SPACE_ID` and `WEBEX_CREW_LOUNGE_SPACE_ID`
+to the IDs from the spaces’ Webex links (the value after `space=`). Add SkyBot to both spaces
+and give it moderator access in each moderated space.
+After deployment, send `@skyBot permissions true-up` as an admin. SkyBot checks the current
+team, operator, admin and guest lists, repairs missing invitations, and reports any failures.
 A guest who is also an operator gets both sets of invitations.
 
 Guests can read and post. SkyBot remembers which session spaces existed when the guest was added.
@@ -65,9 +68,8 @@ Admins add a new trainee with `@skyBot operator add username`. To change an exis
 experience, use `@skyBot operator level username LEVEL`. Choose `trainee`, `beginner`,
 `intermediate`, or `expert`. For example, `@skyBot operator level jane beginner` moves Jane to Beginner. SkyBot uses `username@umbc.edu`
 to add the operator to **Observatory-General (Staff)** as a team member. Joining the team includes General. SkyBot also invites the operator to
-Obs AI, Events, Shift Calling, Shift Trading, and Training. Set `WEBEX_TRAINING_SPACE_ID` in
-`.env` to the Training space ID from `list_spaces.py`. The other four spaces use their existing
-configured IDs. SkyBot must have permission to invite people to each space. The reply lists
+Obs AI, Events, Shift Calling, Shift Trading, Training, Observing Plans, and Crew Lounge. Set `WEBEX_TRAINING_SPACE_ID` in
+`.env` to the Training space ID from `list_spaces.py`. SkyBot must have permission to invite people to each space. The reply lists
 confirmed spaces and any still needed. Repeat `operator add` to retry at the saved roster level. The `operators` command groups the crew by experience:
 **Trainee**, **Beginner**, **Intermediate**, and **Expert**. Older `training` entries appear as trainees.
 Operators previously marked `trained` or listed without a level appear under **Beginner**. Each shift pair (ES1/ES2, MS1/MS2, GS1/GS2)

@@ -101,6 +101,7 @@ data/operators.csv
   row. An optional second column sets the level, which defaults to beginner for older rows without a level.
 
 Team roster commands
+  All members receive Crew Lounge invitations. Operators, admins and registered guests receive Observing Plans invitations on add or permissions true-up.
   permissions true-up repairs roster-based access to Webex spaces and reports remaining failures.
   external remove EMAIL and member remove USERNAME|EMAIL revoke team, managed space and role
   memberships. Only the Director can remove another admin. The Director is protected.
@@ -147,6 +148,8 @@ CONFIGURATION
   All secrets and environment-specific settings. Never committed to git.
   Key variables:
     WEBEX_BOT_TOKEN              - Bot authentication token
+    WEBEX_CREW_LOUNGE_SPACE_ID - Crew Lounge for all members
+    WEBEX_OBSERVING_PLANS_SPACE_ID - Observing Plans for operators, admins and guests
     WEBEX_SHIFT_CALLING_SPACE_ID - "Shift Calling" space for daily check announcements
     WEBEX_SHIFT_TRADING_SPACE_ID - Space for shift rosters and trading
     OBS_AI_SPACE        - Exact WebEx space ID allowed to use the AI gateway

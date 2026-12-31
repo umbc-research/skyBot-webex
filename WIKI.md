@@ -302,12 +302,12 @@ Require the sender's WebEx account to have admin access.
 | `schedule [next\|YYYY-MM-DD] DAY SHIFT USERNAME` | Updates the weekly schedule of this cycle (or the next cycle, or the cycle containing that date); e.g. `schedule next mon ES1 broslin1` |
 | `hours USERNAME YYYY-MM-DD` | DMs the admin a shift breakdown and total for the Sunday–Saturday week containing the date |
 | `@operators MESSAGE` | Posts an announcement in Shift Calling mentioning every rostered operator present, including trainees. In a group, mention SkyBot first and type `@operators` literally. In a DM, start with `@operators`. |
-| `permissions true-up` | Checks the live team, operator roster and guest list. Restores missing memberships, preserves existing access and reports failures by username and space. |
+| `permissions true-up` | Checks the live team, operator roster, admins and guest list. Everyone receives a Crew Lounge invite. Operators, admins and guests also receive Observing Plans invites. Restores missing memberships, preserves existing access and reports failures by username and space. |
 | `external remove EMAIL` | Fully removes a registered guest, including their original guest rooms still visible to SkyBot. |
 | `member remove USERNAME` or `member remove EMAIL` | Fully removes a teammate, including someone added directly in Webex. Revokes the staff team membership, configured roster spaces, visible observing sessions, and all SkyBot roles. |
-| `member add USERNAME` | Adds the UMBC user to the staff team and General, Events, Training, and Obs AI. Repeat to retry missing invitations. |
-| `external add EMAIL` | Adds the guest to the staff team, General, and existing observing-session spaces. Guests can post. Retries use the rooms from the first add. Future sessions receive no automatic guest invitations. |
-| `operator add USERNAME` | Starts a new operator as a trainee and adds them to Observatory-General (Staff) using `USERNAME@umbc.edu`. Joining includes General. SkyBot also invites them to Obs AI, Events, Shift Calling, Shift Trading, and Training. Repeat to retry missing memberships at the existing roster level. |
+| `member add USERNAME` | Adds the UMBC user to the staff team and General, Events, Training, Obs AI, and Crew Lounge. Repeat to retry missing invitations. |
+| `external add EMAIL` | Adds the guest to the staff team, General, Crew Lounge, Observing Plans, and existing observing-session spaces. Guests can post. Retries use the rooms from the first add. Future sessions receive no automatic guest invitations. |
+| `operator add USERNAME` | Starts a new operator as a trainee and adds them to Observatory-General (Staff) using `USERNAME@umbc.edu`. Joining includes General. SkyBot also invites them to Obs AI, Events, Shift Calling, Shift Trading, Training, Observing Plans, and Crew Lounge. Repeat to retry missing memberships at the existing roster level. |
 | `operator remove USERNAME` | Removes a trained operator or trainee from the roster. They keep their Webex team membership and existing assignments. |
 | `operator level USERNAME trainee\|beginner\|intermediate\|expert` | Changes an operator's level |
 | `link session YYYY-MM-DD SPACE_ID` | Re-links the bot to an existing session space (recovery if sessions.csv is out of sync) |
@@ -321,7 +321,7 @@ If SkyBot is still tracking a session linked to that space, it will keep the sav
 
 | Command | What it does |
 |---|---|
-| `admin add USERNAME` | Gives `USERNAME@umbc.edu` admin access |
+| `admin add USERNAME` | Gives `USERNAME@umbc.edu` admin access and invites them to Observing Plans and Crew Lounge |
 | `admin remove USERNAME` | Revokes admin access. For an existing admin outside UMBC, supply the full email address |
 
 ### `event add` / `event cancel` command detail
@@ -477,6 +477,8 @@ This replaces Discord's role-based system. WebEx has no roles — all spaces are
 | `WEBEX_SHIFT_CALLING_SPACE_ID` | "Shift Calling" space: daily check summaries and evening check status posts |
 | `WEBEX_SHIFT_TRADING_SPACE_ID` | Space where shift rosters are posted when a session space is created |
 | `WEBEX_EVENTS_SPACE_ID` | "Events" space for observatory event cards (open house, tours, timesheets); cards skipped if unset |
+| `WEBEX_CREW_LOUNGE_SPACE_ID` | Crew Lounge space for all members. Accepts a bare UUID or API space ID. |
+| `WEBEX_OBSERVING_PLANS_SPACE_ID` | Observing Plans space for operators, admins, and external members. Accepts a bare UUID or API space ID. |
 | `WEBEX_TRAINING_SPACE_ID` | Training space for general members and operators. Use `list_spaces.py` to find the ID. |
 | `OBS_AI_SPACE` | Exact WebEx space ID allowed to use `ask`. Use `list_spaces.py` after adding SkyBot to Obs AI |
 | `GATEWAY` | HTTPS base URL for the LiteLLM gateway, for example `https://gateway.aws.genai.umbc.edu` |
