@@ -20,6 +20,15 @@ from events_manager import CARD_SCHEMA
 from webex_client import SESSION_TITLE
 from wiki_pages import PAGES_ROOT, find_excerpts
 
+ISSUE_HELP = """**Report an observatory problem**
+
+Anyone can report an equipment, software, or observing problem in a space SkyBot belongs to. Start a new post for each issue.
+
+1. Select the @skyBot mention and describe what you tried and what happened. For example, send `@skyBot issue The east mirror door stayed shut when I clicked Open Mirrors.`
+2. Answer SkyBot in the same thread. Mention it every time, for example `@skyBot No sound, movement, or error message.` SkyBot keeps your updates together and shows you the revised draft.
+3. Review the draft. Send `@skyBot issue submit` to file it in CSST-Observatory. SkyBot replies with a card showing the RT ticket number, summary, and link. To discard the draft before filing, send `@skyBot issue cancel`.
+
+The ticket includes your Webex email, your report messages, and links to the opening message and space. If the issue happened during an observing session, SkyBot links the session automatically when you report from its dated space. From elsewhere, include the session link or its name, such as `Obs Ses 2026-12-29`."""
 RT_SITE = "https://rt.umbc.edu"
 RT_QUEUE = "CSST-Observatory"
 SPACE_LINK = re.compile(r"(?:webexteams://im\?space=|https://web\.webex\.com/spaces/)"
@@ -220,7 +229,8 @@ class IssueReports:
                 report = Report(**json.loads(path.read_text(encoding="utf-8")))
             except FileNotFoundError:
                 if not explicit or not text or command in ("submit", "cancel"):
-                    reply("Start an issue with @skyBot issue followed by a description of what happened.")
+                    reply("Start an issue with @skyBot issue followed by a description of what happened. "
+                          "For an example, send @skyBot help issue.")
                     return
                 title = self.client.space_title(room)
                 report = Report(reporter, opening_message_id=message_id, space_title=title or "Webex space",

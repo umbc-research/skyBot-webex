@@ -32,7 +32,7 @@ from wiki_pages import PAGES_ROOT, find_excerpts
 from rosters import OPERATOR_LEVELS, TRAINEE, operator_email, read_operators, save_roster
 from session_manager import SessionManager, SessionStateManager
 from events_manager import EventsManager
-from issue_reports import IssueReports, RequestTracker
+from issue_reports import ISSUE_HELP, IssueReports, RequestTracker
 from webhook_server import app, set_bot
 
 # Store directories
@@ -225,6 +225,9 @@ class SkyBotWebEx:
         if parts and parts[0].lower() in ('skybot', '@skybot'):
             message = parts[1] if len(parts) == 2 else 'help'
         parts = message.split(maxsplit=1)
+        if message.casefold().split() in (["help", "issue"], ["issue", "help"]):
+            self.client.send_message(room_id, ISSUE_HELP, markdown=ISSUE_HELP, parent_id=parent_id)
+            return
         explicit_issue = bool(parts and parts[0].casefold() == "issue")
         if explicit_issue or (parent_id and message_id and self.issues.accepts_update(room_id, parent_id, person_email)):
             if not message_id or self.client.is_blocked_room(room_id):
@@ -637,7 +640,10 @@ class SkyBotWebEx:
                 "**How to use it**\n"
                 "In a group space, @mention skyBot and then type a command, like `@skyBot sessions`. "
                 "In a direct message, just type the command.\n\n"
-                "Start with `@skyBot issue DESCRIPTION`. Mention @skyBot on every update in its thread. Finish with `@skyBot issue submit` or `@skyBot issue cancel`.\n\n"
+                "**Report a problem**\n"
+                "- `issue DESCRIPTION` - Start a support ticket draft, for example `@skyBot issue The east mirror door will not open.`\n"
+                "Mention @skyBot in each update in the same thread. Use `issue submit` to create the RT ticket or `issue cancel` to discard the draft.\n"
+                "- `help issue` - See the full walkthrough.\n\n"
                 "**Check the weather**\n"
                 "- `details` - Cloud cover for tonight and the next two nights\n"
                 "- `details today` - Tonight only\n"

@@ -94,6 +94,8 @@ gives the same report. Hours come from the staffed shift log.
 
 ## Issue Reporting
 
+Anyone can report equipment, software, or observing problems in a space SkyBot participates in.
+Send `@skyBot help issue` for a walkthrough, including while a draft is open.
 Start with a description in the message that mentions SkyBot, for example
 `@skyBot issue The east mirror door doesn’t move when I click Open Mirrors.`
 SkyBot replies in the thread and can consult the observatory wiki to ask a follow-up.

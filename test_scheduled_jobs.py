@@ -770,6 +770,14 @@ def test_help_messages():
     bot.handle_message("R", "skyBot help admins", "a@umbc.edu")
     general, admins = (t for room, t in bot.client.sent)
 
+    assert "`help issue`" in general and "`issue DESCRIPTION`" in general
+    for command in ("skyBot help issue", "skyBot ISSUE help"):
+        bot.handle_message("R", command, "a@umbc.edu")
+        guide = bot.client.sent[-1][1]
+        assert all(term in guide for term in ("Open Mirrors", "same thread", "@skyBot No sound",
+                   "CSST-Observatory", "issue submit", "issue cancel", "ticket number"))
+        assert len(guide.encode()) < 7000
+
     assert "drive.google.com/file/d/1G1tbS53TBHvr76NuH4n1vADuXVu-dCDg" in general, "handbook link"
     assert "https://github.com/umbc-research/skyBot-webex/blob/main/WIKI.md" in general, "wiki link"
     for cmd in ("`details`", "`graph`", "`sessions`", "`roster`", "`operators`", "`admins`", "`external`", "`claim ", "`trade ", "`ping`", "`help admins`"):
@@ -1365,6 +1373,12 @@ def test_issue_reporting():
             inbound("M1", "The dome shutter stalled. RT_TOKEN=rt-secret", "root")
             assert ai.call_count == 1 and send.call_count == 1
             inbound("X", "submit", "root", "other@umbc.edu")
+            post.assert_not_called()
+            saved = next(bot.issues.directory.glob("*.json"))
+            before_help = saved.read_bytes()
+            inbound("help", "help issue", "root", explicit=False)
+            assert "Open Mirrors" in send.call_args.args[1] and send.call_args.kwargs["parent_id"] == root
+            assert saved.read_bytes() == before_help and ai.call_count == 1
             post.assert_not_called()
             restart()
             inbound("M2", "West dome, while closing.\n<no sound> & no motion.", "root", explicit=False)

@@ -226,6 +226,10 @@ Y2lzY29zcGFyazov...,2026-06-29,1,0,0   ← day 1 (today)
 |---|---|
 | `ping` | Shows the hostname, `skybot.service`, and the current service start time from systemd. A manual run reports that service timing is unavailable |
 | `help` | Plain-language guide for everyone: weather, sessions/shifts, what the bot does automatically |
+| `help issue` or `issue help` | Shows the reporting guide and a worked example. Available inside an open draft. |
+| `issue DESCRIPTION` | Starts a support ticket draft. Mention SkyBot in each reply in the same thread to add observations or corrections. |
+| `issue submit` | Files the reporter’s displayed draft in CSST-Observatory and returns a card with the RT ticket number and link. |
+| `issue cancel` | Discards the reporter’s unfiled draft in that thread. |
 | `help admins` | Lists all admin commands |
 | `graph` | Sends the NOAA 48-hour weather forecast image |
 | `details` | Posts cloud cover tables (18:00–05:00) for the next 3 nights as one message |
