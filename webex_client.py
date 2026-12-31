@@ -199,6 +199,12 @@ class WebExClient:
                 for member in self.api.team_memberships.list(teamId=self.obs_team_id)
                 if member.personId != self.bot_id and member.personEmail}
 
+    def space_member_emails(self, room_id):
+        """Return the email addresses Webex lists as members of this space."""
+        return {(member.personEmail or "").strip().lower()
+                for member in self.api.memberships.list(roomId=room_id)
+                if member.roomId == room_id and member.personEmail}
+
     def staff_session_spaces(self):
         """List existing dated observing rooms in the staff team."""
         return {room.id: room.title for room in self.api.rooms.list(teamId=self.obs_team_id)

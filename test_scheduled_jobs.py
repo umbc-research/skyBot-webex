@@ -753,8 +753,9 @@ def test_help_messages():
     for cmd in ("`check sessions`", "`cancel`", "`schedule ", "`auto ms`", "`enable ms`", "`event add", "`link session", "`leave space`",
                 "`admin add username`", "`admin remove username`"):
         assert cmd in admins, cmd
+    assert "`@operators MESSAGE`" in admins and "`@operators MESSAGE`" not in general
     assert all(cmd in admins for cmd in ("member remove", "external remove", "permissions true-up"))
-    assert admins.index("`operator add username training|trained`") < admins.index("`operator remove username`")
+    assert admins.index("`operator add username`") < admins.index("`operator remove username`")
     assert all(len(t.encode()) < 7000 for t in (general, admins)), "must fit in one WebEx message"
 
 
@@ -1093,8 +1094,8 @@ def test_roster_command():
     bot.handle_message("R", "operators", "anyone@umbc.edu")
     text = bot.client.sent[-1][1]
     assert "Admins" not in text
-    assert "**Operators** (2)\nbroslin1, solson1" in text, text
-    assert "**Operators in Training** (0)\nnone" in text, text
+    assert "**Trained (level unassigned)** (2)\nbroslin1, solson1" in text, text
+    assert "**Trainee** (0)\nnone" in text, text
     assert "@" not in text, "usernames only, no emails"
 
     bot.admins = []
@@ -1468,25 +1469,28 @@ def test_operator_commands_and_training_pairs():
             bot.handle_message("R", command, sender)
             return bot.client.sent[-1][1]
 
-        assert "permission" in run("operator add a training", "legacy@umbc.edu")
+        assert "permission" in run("operator add a", "legacy@umbc.edu")
         assert "permission" in run("operator level legacy training", "legacy@umbc.edu")
-        assert "training|trained" in run("operator add a unknown")
-        assert "valid UMBC username" in run("operator add a@umbc.edu training")
+        assert "operator add USERNAME`" in run("operator add a expert")
+        assert "training|beginner|intermediate|expert" in run("operator level a unknown")
+        assert "a@umbc.edu" not in bot._operator_levels()
+        assert "valid UMBC username" in run("operator add a@umbc.edu")
         assert "not on the roster" in run("operator level a training")
 
         # Load the operator list through an existing cycle before adding anyone.
         assert "successfully" in run("schedule wed ES1 legacy")
-        assert "Operator in Training" in run("operator add A TRAINING")
-        assert "Operator in Training" in run("operator add b training")
-        assert "is now an Operator." in run("operator add c trained")
-        assert "already on the roster" in run("operator add a trained")
+        assert "Operator · Trainee" in run("operator add A")
+        assert "Operator · Trainee" in run("operator add b")
+        assert "Operator · Trainee" in run("operator add c")
+        assert "Operator · Beginner" in run("operator level c beginner")
+        assert "already on the roster" in run("operator add a")
         roster = run("operators", "student@umbc.edu")
-        assert "**Operators** (2)\nc, legacy" in roster
-        assert "**Operators in Training** (2)\na, b" in roster and "@" not in roster
+        assert "**Beginner** (1)\nc" in roster and "**Trained (level unassigned)** (1)\nlegacy" in roster
+        assert "**Trainee** (2)\na, b" in roster and "@" not in roster
 
         # A cycle's weekly assignments reject two trainees and accept a trained partner.
         assert "successfully" in run("schedule next mon ES1 a")
-        assert "Only one Operator in Training" in run("schedule next mon ES2 b")
+        assert "Only one trainee" in run("schedule next mon ES2 b")
         assert "successfully" in run("schedule next mon ES2 c")
         assert "2026-07-20" in run("operator level c training")
 
@@ -1495,9 +1499,9 @@ def test_operator_commands_and_training_pairs():
         assert bot._schedule_for(WED)[1][1] == "a@umbc.edu"
         assert "2026-07-08" in run("operator level legacy training")
         assert "2026-07-08" in run("schedule wed ES1 b")
-        assert "Only one Operator in Training" in run("trade 2026-07-08 ES1 b@umbc.edu")
+        assert "Only one trainee" in run("trade 2026-07-08 ES1 b@umbc.edu")
         assert "successfully" in run("schedule thu GS1 a")
-        assert "Only one Operator in Training" in run("claim 2026-07-09 GS2", "b@umbc.edu")
+        assert "Only one trainee" in run("claim 2026-07-09 GS2", "b@umbc.edu")
         run("claim 2026-07-09 ES1", "b@umbc.edu")  # A different pair is allowed
         assert bot._schedule_for(THU)[0][1] == "b@umbc.edu"
         assert bot._schedule_for(WED)[0][1] == "legacy@umbc.edu"
@@ -1508,15 +1512,85 @@ def test_operator_commands_and_training_pairs():
         run("claim 2026-07-09 GS2", "b@umbc.edu")
         assert bot._schedule_for(THU)[5][1] == "b@umbc.edu"
 
-        assert "is now an Operator." in run("operator level b trained")
+        assert "Operator · Beginner" in run("operator level b beginner")
         assert "successfully" in run("schedule next mon ES2 b")
         assert "2026-07-20" in run("operator level b training")
         bot = _cycle_bot(tmp)
         roster = run("operators", "student@umbc.edu")
-        assert "**Operators** (3)\nb, c, legacy" in roster
-        assert "**Operators in Training** (1)\na" in roster
+        assert "**Beginner** (2)\nb, c" in roster and "**Trained (level unassigned)** (1)\nlegacy" in roster
+        assert "**Trainee** (1)\na" in roster
         with open(bot.operators_path) as f:
-            assert f.read().splitlines() == ["a,training", "b,trained", "c,trained", "legacy,trained"]
+            assert f.read().splitlines() == ["a,training", "b,beginner", "c,beginner", "legacy,trained"]
+
+
+def test_operator_experience_and_mentions():
+    from webex_client import WebExClient
+    bot = make_bot(WED, clear=True)
+    bot.admins = ["mod@umbc.edu"]
+    bot.shift_calling_space_id = "CALL"
+    def run(cmd, sender="mod@umbc.edu", room="DM"):
+        bot.handle_message(room, cmd, sender, parent_id="origin-thread")
+        return bot.client.sent[-1][1]
+
+    for level in ("Training", "Beginner", "Intermediate", "Expert"):
+        assert "Operator · Trainee" in run(f"operator add {level[0]}")
+        if level != "Training":
+            assert f"Operator · {level}" in run(f"operator level {level[0]} {level}")
+    assert "Operator · Expert" in run("operator level i EXPERT")
+    assert "**Expert** (2)\ne, i" in run("operators")
+    assert "**Intermediate** (0)" in run("operators")
+    assert "already on the roster" in run("operator add i")
+    assert bot._operator_levels()["i@umbc.edu"] == "expert"
+
+    webex = WebExClient.__new__(WebExClient)
+    webex.api = Mock()
+    def member(email, room="CALL"):
+        return types.SimpleNamespace(personEmail=email, roomId=room)
+    webex.api.memberships.list.return_value = [member("E@umbc.edu"), member("i@umbc.edu"),
+                                              member("T@umbc.edu"), member("extra@umbc.edu"),
+                                              member("b@umbc.edu", "OTHER")]
+    bot.client.space_member_emails = webex.space_member_emails
+    bot.client.mention_person = webex.mention_person
+    bot.client.send_message = Mock(return_value="posted")
+    def ping(cmd, sender="mod@umbc.edu", room="DM"):
+        bot.client.send_message.reset_mock()
+        bot.handle_message(room, cmd, sender, parent_id="origin-thread")
+        return bot.client.send_message.call_args_list
+
+    assert "permission" in ping("@operators test", "t@umbc.edu")[0].args[1]
+    assert "Use" in ping("@operators")[0].args[1]
+    webex.api.memberships.list.assert_not_called()
+    sent, reply = ping("skyBot @OPERATORS Check M42.\nBring the RED filter.")
+    assert sent.args[0] == "CALL" and sent.kwargs["parent_id"] is None
+    md = sent.kwargs["markdown"]
+    assert "Check M42.\nBring the RED filter." in md
+    assert md.count("<@personEmail:") == 3 and all(f"<@personEmail:{u}@umbc.edu>" in md for u in "eit")
+    assert reply.args[0] == "DM" and "Missing from Shift Calling: b." in reply.args[1]
+    webex.api.memberships.list.return_value.append(member("b@umbc.edu"))
+    single, = ping("skyBot @operators Go", room="CALL")
+    assert single.kwargs["parent_id"] == "origin-thread"
+    bot._set_removal_state("e@umbc.edu", "pending_member")
+    single, = ping("skyBot @operators Go", room="CALL")
+    assert "<@personEmail:e@" not in single.kwargs["markdown"]
+    webex.api.memberships.list.return_value = []
+    single, = ping("skyBot @operators Go")
+    assert "No operator mentions were sent" in single.args[1]
+
+    many = [f"operator{i:03}" for i in range(350)]
+    webex_main.save_roster(bot.operators_path, ((name, "expert") for name in many))
+    webex.api.memberships.list.return_value = [member(name + "@umbc.edu") for name in many]
+    calls = ping("@operators Please check the schedule.")
+    posts = [c for c in calls if c.args[0] == "CALL"]
+    assert len(posts) > 1 and posts[0].kwargs["parent_id"] is None
+    assert all(p.kwargs["parent_id"] == "posted" for p in posts[1:])
+    combined = " ".join(p.kwargs["markdown"] for p in posts)
+    assert all(combined.count(f"<@personEmail:{name}@umbc.edu>") == 1 for name in many)
+    assert all(len(p.kwargs["markdown"].encode()) <= 7000 for p in posts)
+    single, = ping("@operators " + "x" * 7000)
+    assert single.args[0] == "DM" and "Shorten" in single.args[1]
+    bot.client.send_message.side_effect = ["posted", RuntimeError("Webex unavailable"), "reply"]
+    calls = ping("@operators Please check the schedule.")
+    assert calls[-1].args[0] == "DM" and "1 of " in calls[-1].args[1]
 
 
 def test_operator_team_membership():
@@ -1535,25 +1609,25 @@ def test_operator_team_membership():
             bot.handle_message("ROOM", command, sender)
             return bot.client.sent[-1][1]
 
-        run("operator add jane trained", "student@umbc.edu")
-        run("operator add 1 trained")
+        run("operator add jane", "student@umbc.edu")
+        run("operator add 1")
         assert not memberships.mock_calls
         memberships.create.side_effect = RuntimeError("Webex unavailable")
-        assert "retry" in run("operator add Jane training").lower()
+        assert "Retry with `operator add jane`" in run("operator add Jane")
         assert bot._operator_levels() == {"jane@umbc.edu": "training"}
         memberships.create.assert_called_once_with(teamId="STAFF", personEmail="jane@umbc.edu", isModerator=False)
 
         memberships.create.side_effect = None
-        assert "Observatory-General (Staff)" in run("operator add jane trained")
+        assert "Observatory-General (Staff)" in run("operator add jane")
         assert bot._operator_levels()["jane@umbc.edu"] == "training"
         assert memberships.create.call_count == 2
         memberships.reset_mock()
         memberships.list.return_value = [types.SimpleNamespace(personEmail="JACK@umbc.edu")]
-        assert "Observatory-General (Staff)" in run("operator add jack trained")
+        assert "Observatory-General (Staff)" in run("operator add jack")
         memberships.list.assert_called_once_with(teamId="STAFF")
         memberships.create.assert_not_called()
         memberships.reset_mock()
-        run("operator level jane trained")
+        run("operator level jane beginner")
         assert not memberships.mock_calls
 
 
@@ -1579,7 +1653,7 @@ def test_operator_space_memberships():
         memberships.create.side_effect = lambda roomId, personEmail: joined.add(roomId)
 
         def add():
-            bot.handle_message("ROOM", "operator add jane training", "mod@umbc.edu")
+            bot.handle_message("ROOM", "operator add jane", "mod@umbc.edu")
             return bot.client.sent[-1][1]
 
         reply = add()
@@ -1646,7 +1720,7 @@ def test_member_onboarding_and_directory():
     assert "guest@example.org" not in create[2]["operator_emails"]
     roster = run("roster", "manual@umbc.edu")
     assert "roster** (3)" in roster and "manual — General member" in roster
-    assert "mod — Operator in training, Admin" in roster and "guest — External member" in roster
+    assert "mod — Operator · Trainee, Admin" in roster and "guest — External member" in roster
     assert "@" not in roster and "bot —" not in roster
     assert run("external", "manual@umbc.edu") == "**External members** (1)\nguest"
     assert "manual" not in run("operators") and "guest" not in run("operators")
@@ -1853,7 +1927,7 @@ def test_director_manages_admins():
 
         assert "now an admin" in run("admin add NEW")
         assert "already an admin" in run("admin add new")
-        assert "Operator in Training" in run("operator add helper training", "new@umbc.edu")
+        assert "Operator · Trainee" in run("operator add helper", "new@umbc.edu")
         assert "Only the Director" in run("admin remove legacy", "new@umbc.edu")
         roster = run("admins", "student@umbc.edu")
         assert "**Admins** (4)\nguest, legacy, new, proutyr1" in roster and "@" not in roster
@@ -1862,12 +1936,12 @@ def test_director_manages_admins():
 
         bot = SkyBotWebEx()
         assert bot.admins == ["new@umbc.edu", "proutyr1@umbc.edu"]
-        assert "permission" in run("operator add blocked training", "legacy@umbc.edu")
+        assert "permission" in run("operator add blocked", "legacy@umbc.edu")
         assert "Removed admin access" in run("admin remove new")
         assert "is not an admin" in run("admin remove new")
-        assert "permission" in run("operator add blocked training", "new@umbc.edu")
+        assert "permission" in run("operator add blocked", "new@umbc.edu")
         assert SkyBotWebEx().admins == ["proutyr1@umbc.edu"]
-        assert "is now an Operator." in run("operator level helper trained")
+        assert "Operator · Beginner" in run("operator level helper beginner")
 
 
 def test_cycle_calendar():
@@ -2081,6 +2155,7 @@ if __name__ == "__main__":
     test_leave_space_command()
     test_roster_command()
     test_operator_commands_and_training_pairs()
+    test_operator_experience_and_mentions()
     test_operator_team_membership()
     test_operator_space_memberships()
     test_member_onboarding_and_directory()

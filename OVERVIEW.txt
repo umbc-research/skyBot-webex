@@ -97,13 +97,14 @@ data/schedule.csv
 
 data/operators.csv
   Seed for the live operator roster on the first startup. List one UMBC username per
-  row. An optional second column sets the level, which defaults to trained.
+  row. An optional second column sets the level, which appears as trained with experience unassigned for older rows.
 
 Team roster commands
   permissions true-up repairs roster-based access to Webex spaces and reports remaining failures.
   external remove EMAIL and member remove USERNAME|EMAIL revoke team, managed space and role
   memberships. Only the Director can remove another admin. The Director is protected.
   data/member_removals.csv tracks unfinished removals and prevents stale session invitations.
+  @operators MESSAGE lets an admin mention the operator roster in Shift Calling.
   roster lists current Observatory-General (Staff) members by username and role.
   operators lists telescope crew by level, admins lists bot admins, and external lists guests.
   member add USERNAME enrolls a general member in General, Events, Training, and Obs AI.
@@ -111,11 +112,11 @@ Team roster commands
   data/external_members.csv stores each guest's original room IDs for retries across restarts.
 
 data/operator_roster.csv   (created by the bot; not in git)
-  operator add enrolls operators in the staff team (including General), Obs AI, Events,
+  operator add USERNAME starts each new operator at training and enrolls them in the staff team (including General), Obs AI, Events,
   Shift Calling, Shift Trading, and Training. Repeating the command retries missing memberships.
   Live roster maintained by the admin commands operator add, operator level, and operator remove.
   After a roster add, SkyBot ensures the operator belongs to Observatory-General (Staff).
-  Each row contains a username and level (training or trained). SkyBot derives email
+  Each row contains a username and level (training, beginner, intermediate, or expert). SkyBot derives email
   addresses as username@umbc.edu. Shift assignments allow at most one Operator in
   Training per pair (ES1/ES2, MS1/MS2, GS1/GS2).
 

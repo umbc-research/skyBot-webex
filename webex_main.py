@@ -8,6 +8,7 @@ import os
 import sys
 import csv
 import json
+import html
 import re
 import secrets
 import shutil
@@ -27,7 +28,7 @@ from apscheduler.triggers.cron import CronTrigger
 from webex_client import STAFF_TEAM, WebExClient, normalize_room_id
 from ai_gateway import AIGateway, GatewayError
 from wiki_pages import PAGES_ROOT, find_excerpts
-from rosters import TRAINED, TRAINING, operator_email, read_operators, save_roster
+from rosters import LEGACY_TRAINED, OPERATOR_LEVELS, TRAINING, level_label, operator_email, read_operators, save_roster
 from session_manager import SessionManager, SessionStateManager
 from events_manager import EventsManager
 from webhook_server import app, set_bot
@@ -215,10 +216,10 @@ class SkyBotWebEx:
         parts = message.split(maxsplit=1)
         if parts and parts[0].lower() == 'skybot':
             message = parts[1] if len(parts) == 2 else 'help'
-        # Preserve prompt formatting and leave prompt text out of the service log.
+        # Preserve the original prompt or announcement and keep its body out of the service log.
         parts = message.split(maxsplit=1)
-        if parts and parts[0].lower() == 'ask':
-            cmd, raw = 'ask', parts[1] if len(parts) == 2 else ''
+        if parts and parts[0].lower() in ('ask', '@operators'):
+            cmd, raw = parts[0].lower(), parts[1] if len(parts) == 2 else ''
         else:
             raw = ' '.join(message.split())  # Keep capitalization for event titles and space IDs.
             cmd = raw.lower()
@@ -295,6 +296,9 @@ class SkyBotWebEx:
         elif cmd == 'hours' or cmd.startswith('hours '):
             if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_hours(room_id, cmd, person_email, parent_id)
+        elif cmd == '@operators':
+            if self._check_admin(person_email, room_id, parent_id):
+                self._cmd_mention_operators(room_id, raw, person_email, parent_id)
         elif cmd == 'permissions true-up':
             if self._check_admin(person_email, room_id, parent_id):
                 self._cmd_true_up(room_id, parent_id)
@@ -555,10 +559,11 @@ class SkyBotWebEx:
                 "- `member remove username|email` - Remove a teammate from the team, roster-managed spaces, and SkyBot roles\n"
                 "- Only the Director can fully remove an admin. The Director is protected.\n\n"
                 "**Operators and schedule**\n"
+                "- `@operators MESSAGE` - Mention the telescope crew in Shift Calling. In a group, mention SkyBot first, then type @operators and your message.\n"
                 "- `hours USERNAME YYYY-MM-DD` - Get a DM with logged shift hours for the Sunday–Saturday week containing that date\n"
-                "- `operator add username training|trained` - Add an operator to the roster, staff team, and operator spaces\n"
+                "- `operator add username` - Add a new operator as a trainee to the roster, staff team, and operator spaces\n"
                 "- `operator remove username` - Remove someone from the operator roster and keep their Webex team membership\n"
-                "- `operator level username training|trained` - Change an existing operator's level\n"
+                "- `operator level username training|beginner|intermediate|expert` - Change an existing operator's level\n"
                 "- `schedule [next] mon ES1 username` - Change this cycle's weekly schedule, or the next cycle's with `next` (you can also name any date inside a cycle)\n"
                 "- `trade YYYY-MM-DD SHIFT email` - Move any shift to someone else, even if it isn't yours\n"
                 "- `drop YYYY-MM-DD SHIFT` - Open up any shift and ask for coverage\n"
@@ -594,7 +599,7 @@ class SkyBotWebEx:
                 "- `sessions` - Which upcoming nights are GO, cancelled, or still pending\n"
                 "\n**Who’s on the team?**\n"
                 "- `roster` - Everyone on the staff team, listed once by username with their roles\n"
-                "- `operators` - Telescope crew, grouped into trained operators and operators in training\n"
+                "- `operators` - Telescope crew, grouped by experience: trainee, beginner, intermediate, and expert\n"
                 "- `admins` - People who can manage SkyBot\n"
                 "- `external` - Guests on the staff team\n"
                 "General members join General, Events, Training, and Obs AI. Operators also join Shift Calling and Shift Trading. "
@@ -607,9 +612,9 @@ class SkyBotWebEx:
                 "Shifts: ES = Evening Shift, MS = Midnight Shift, GS = Graveyard Shift, each with a 1 and a 2 "
                 "(ES1, ES2, MS1, MS2, GS1, GS2). Dates are YYYY-MM-DD, "
                 "and `claim`, `trade` and `drop` work for tonight and the next two nights. "
-                "Operators, Operators in Training, and admins can claim shifts. Nobody can hold both "
+                "Operators of all levels and admins can claim shifts. Nobody can hold both "
                 "shifts of a pair (ES1 and ES2, MS1 and MS2, GS1 and GS2). Each pair can have at most one "
-                "Operator in Training.\n\n"
+                "trainee.\n\n"
                 "**Shift hours**\n"
                 "Shift hours change through the year as the nights get longer and shorter, and the long winter nights "
                 "(late October to late March) add the two Midnight shifts. Each session space shows that night's hours next to every shift, "
@@ -662,8 +667,11 @@ class SkyBotWebEx:
             msg = section("Admins", {email.split('@')[0].lower() for email in self.admins})
         elif cmd == 'operators':
             operators = read_operators(self.operators_path)
-            msg = "\n\n".join(section(title, (name for name, role in operators.items() if role == level))
-                              for title, level in (("Operators", TRAINED), ("Operators in Training", TRAINING)))
+            levels = list(OPERATOR_LEVELS)
+            if LEGACY_TRAINED in operators.values():
+                levels.append(LEGACY_TRAINED)
+            msg = "\n\n".join(section(level_label(level), (name for name, role in operators.items() if role == level))
+                              for level in levels)
         else:
             members = self.client.staff_member_emails()
             guests = self._external_sessions()
@@ -680,7 +688,7 @@ class SkyBotWebEx:
                     if email in guests:
                         roles.append("External member")
                     if email in operators:
-                        roles.append("Operator in training" if operators[email] == TRAINING else "Operator")
+                        roles.append(f"Operator · {level_label(operators[email])}")
                     if email in admins:
                         roles.append("Admin")
                     lines.append(f"- {email.split('@')[0]} — {', '.join(roles) or 'General member'}")
@@ -716,6 +724,69 @@ class SkyBotWebEx:
         else:
             states[email] = state
         save_roster(self.removals_path, states.items())
+
+    def _cmd_mention_operators(self, room_id, message, sender, parent_id):
+        destination = self.shift_calling_space_id
+        if not message.strip():
+            self.client.send_message(room_id, "Use `@operators MESSAGE` to announce something in Shift Calling.",
+                                     parent_id=parent_id)
+            return
+        if not destination:
+            self.client.send_message(room_id, "Set WEBEX_SHIFT_CALLING_SPACE_ID before mentioning operators.",
+                                     parent_id=parent_id)
+            return
+
+        operators = self._operator_levels().keys() - self._removal_states().keys()
+        if not operators:
+            self.client.send_message(room_id, "There are no operators to mention.", parent_id=parent_id)
+            return
+        members = self.client.space_member_emails(destination)
+        recipients = sorted(operators & members)
+        missing = sorted(email.split('@')[0] for email in operators - members)
+        gap = ""
+        if missing:
+            gap = " Missing from Shift Calling: " + ", ".join(missing) + ". Run `permissions true-up` to restore access."
+        if not recipients:
+            self._send_listing(room_id, "No operator mentions were sent." + gap, "operators", parent_id)
+            return
+
+        same_room = normalize_room_id(room_id) == destination
+        thread = parent_id if same_room else None
+        username = sender.split('@')[0]
+        heading = f"**Operator announcement from {username}**"
+        body = f"{heading}\n\n{html.escape(message.strip(), quote=False)}\n\n"
+        if len(body.encode()) + max(len(self.client.mention_person(e).encode()) for e in recipients) > 7000:
+            self.client.send_message(room_id, "Shorten the announcement so it fits in a Webex message.",
+                                     parent_id=parent_id)
+            return
+        # Keep short announcements in one post. Overflow mentions go into the same thread.
+        post = body
+        batches = []
+        for email in recipients:
+            mention = self.client.mention_person(email)
+            if len((post + mention).encode()) > 7000:
+                batches.append(post.rstrip())
+                post = ""
+            post += mention + " "
+        batches.append(post.rstrip())
+        for index, markdown in enumerate(batches):
+            try:
+                fallback = f"Operator announcement from {username}"
+                if index == 0:
+                    fallback += "\n" + message.strip()
+                posted = self.client.send_message(destination, fallback, markdown=markdown, parent_id=thread)
+                if not posted:
+                    raise RuntimeError("Shift Calling did not accept the post.")
+            except Exception:
+                logging.exception("Could not confirm operator announcement in Shift Calling")
+                self.client.send_message(room_id, f"Webex did not confirm the announcement. {index} of "
+                                         f"{len(batches)} posts confirmed. Check Shift Calling before retrying.",
+                                         parent_id=parent_id)
+                return
+            thread = thread or posted
+        if not same_room or missing:
+            self._send_listing(room_id, f"Mentioned {len(recipients)} operators in Shift Calling." + gap,
+                               "operator-mentions", parent_id)
 
     def _operator_spaces(self):
         return self._general_spaces() + [("Shift Calling", self.shift_calling_space_id),
@@ -893,27 +964,25 @@ class SkyBotWebEx:
         if len(args) >= 2 and args[1] == 'remove':
             self._cmd_remove_operator(room_id, args, parent_id)
             return
-        adding = len(args) == 4 and args[1] == 'add'
-        changing = len(args) == 4 and args[1] == 'level'
-        if not (adding or changing) or args[-1] not in (TRAINING, TRAINED):
+        adding = len(args) == 3 and args[1] == 'add'
+        changing = len(args) == 4 and args[1] == 'level' and args[3] in OPERATOR_LEVELS
+        if not (adding or changing):
             self.client.send_message(
-                room_id, "Use `operator add USERNAME training|trained`, `operator remove USERNAME`, or "
-                "`operator level USERNAME training|trained`.", parent_id=parent_id
+                room_id, "Use `operator add USERNAME`, `operator remove USERNAME`, or "
+                "`operator level USERNAME training|beginner|intermediate|expert`.", parent_id=parent_id
             )
             return
 
-        username, level = args[2], args[-1]
+        username = args[2]
+        if username in ('0', '1') or not UMBC_USERNAME.fullmatch(username):
+            self.client.send_message(room_id, "Enter a valid UMBC username.", parent_id=parent_id)
+            return
         roster = read_operators(self.operators_path)
         previous = roster.get(username)
-        if adding:
-            if username in ('0', '1') or not UMBC_USERNAME.fullmatch(username):
-                self.client.send_message(room_id, "Enter a valid UMBC username.", parent_id=parent_id)
-                return
-            if previous:
-                level = previous  # A repeated add retries team membership at the existing level.
-        elif previous is None:
+        if changing and previous is None:
             self.client.send_message(room_id, f"{username} is not on the roster.", parent_id=parent_id)
             return
+        level = (previous or TRAINING) if adding else args[3]
 
         if level == TRAINING and previous != TRAINING:
             trainees = {operator_email(name) for name, status in roster.items() if status == TRAINING}
@@ -921,7 +990,7 @@ class SkyBotWebEx:
             if conflict:
                 date, first, second = conflict
                 self.client.send_message(
-                    room_id, f"Changing {username} to training would put two Operators in Training "
+                    room_id, f"Changing {username} to trainee would put two trainees "
                     f"on {first}/{second} on {date}. Change those assignments first.", parent_id=parent_id
                 )
                 return
@@ -931,13 +1000,12 @@ class SkyBotWebEx:
         else:
             roster[username] = level
             save_roster(self.operators_path, roster.items())
-            role = "an Operator in Training" if level == TRAINING else "an Operator"
-            reply = f"{username} is now {role}."
+            reply = f"{username} is now listed as Operator · {level_label(level)}."
 
         if adding:
             spaces = self._operator_spaces()
             reply += " " + self._join_spaces(operator_email(username), spaces,
-                                             f"Retry with `operator add {username} {level}`.")
+                                             f"Retry with `operator add {username}`.")
         self.client.send_message(room_id, reply, parent_id=parent_id)
 
     def _join_spaces(self, email, spaces, retry):
@@ -1269,8 +1337,8 @@ class SkyBotWebEx:
 
         trainees = {operator_email(name) for name, status in operators.items() if status == TRAINING}
         if level == TRAINING and str(partner_email).lower() in trainees:
-            return (f"{partner_shift} on {day_name}s already has an Operator in Training. "
-                    f"Only one Operator in Training can be assigned to the {shift_s}/{partner_shift} pair.")
+            return (f"{partner_shift} on {day_name}s already has a trainee. "
+                    f"Only one trainee can be assigned to the {shift_s}/{partner_shift} pair.")
 
         today = datetime.date.today()
         for (date, i), holder in sorted(self.shift_overrides.items()):
@@ -1281,8 +1349,8 @@ class SkyBotWebEx:
                 return (f"{username} already has {partner_shift} on {date}, which overlaps {shift_s}. "
                         "Nobody can hold both shifts of a pair.")
             if level == TRAINING and holder.lower() in trainees:
-                return (f"{partner_shift} on {date} already has an Operator in Training. "
-                        f"Only one Operator in Training can be assigned to the {shift_s}/{partner_shift} pair.")
+                return (f"{partner_shift} on {date} already has a trainee. "
+                        f"Only one trainee can be assigned to the {shift_s}/{partner_shift} pair.")
         return None
 
     @_with_session_lock
@@ -1845,8 +1913,8 @@ class SkyBotWebEx:
             return (f"{subject} {partner} on {date}, which overlaps {shift}. "
                     "Nobody can hold both shifts of a pair.")
         if levels.get(email) == levels.get(partner_email) == TRAINING:
-            return (f"{partner} on {date} already has an Operator in Training. "
-                    f"Only one Operator in Training can be assigned to the {shift}/{partner} pair.")
+            return (f"{partner} on {date} already has a trainee. "
+                    f"Only one trainee can be assigned to the {shift}/{partner} pair.")
         return None
 
     def _assign_shift(self, room_id, parent_id, target_date, shift_name, shift_index,

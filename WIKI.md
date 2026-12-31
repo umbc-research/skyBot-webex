@@ -233,7 +233,7 @@ Y2lzY29zcGFyazov...,2026-06-29,1,0,0   ← day 1 (today)
 | `details extended` | Cloud cover 18:00–10:00 (includes morning hours) |
 | `schedule` / `schedule next` / `schedule YYYY-MM-DD` | Shows the weekly schedule for this cycle, the next cycle, or the cycle containing that date, as a grid of usernames (MS columns only while midnight shifts run), plus one-night changes from `claim`/`trade`/`drop`. Anyone can run it; only this cycle and the next can be shown |
 | `roster` | Everyone on the live Observatory-General (Staff) team, once per account. Each username has its roles alongside it. |
-| `operators` | Telescope operators grouped into trained operators and operators in training. |
+| `operators` | Telescope operators grouped by experience: trainee, beginner, intermediate, and expert. |
 | `admins` | People with permission to manage SkyBot. |
 | `external` | Guests on the staff team registered with `external add`. |
 | `sessions` | Lists session status (GO/Cancelled/Pending/None) for today + next 3 days |
@@ -301,14 +301,15 @@ Require the sender's WebEx account to have admin access.
 | `enable ms` / `disable ms` | Force midnight shifts on or off for every night until `auto ms`; persists to config.csv |
 | `schedule [next\|YYYY-MM-DD] DAY SHIFT USERNAME` | Updates the weekly schedule of this cycle (or the next cycle, or the cycle containing that date); e.g. `schedule next mon ES1 broslin1` |
 | `hours USERNAME YYYY-MM-DD` | DMs the admin a shift breakdown and total for the Sunday–Saturday week containing the date |
+| `@operators MESSAGE` | Posts an announcement in Shift Calling mentioning every rostered operator present, including trainees. In a group, mention SkyBot first and type `@operators` literally. In a DM, start with `@operators`. |
 | `permissions true-up` | Checks the live team, operator roster and guest list. Restores missing memberships, preserves existing access and reports failures by username and space. |
 | `external remove EMAIL` | Fully removes a registered guest, including their original guest rooms still visible to SkyBot. |
 | `member remove USERNAME` or `member remove EMAIL` | Fully removes a teammate, including someone added directly in Webex. Revokes the staff team membership, configured roster spaces, visible observing sessions, and all SkyBot roles. |
 | `member add USERNAME` | Adds the UMBC user to the staff team and General, Events, Training, and Obs AI. Repeat to retry missing invitations. |
 | `external add EMAIL` | Adds the guest to the staff team, General, and existing observing-session spaces. Guests can post. Retries use the rooms from the first add. Future sessions receive no automatic guest invitations. |
-| `operator add USERNAME training\|trained` | Adds the operator to the roster and to Observatory-General (Staff) using `USERNAME@umbc.edu`. Joining includes General. SkyBot also invites them to Obs AI, Events, Shift Calling, Shift Trading, and Training. Repeat to retry missing memberships at the existing roster level. |
+| `operator add USERNAME` | Starts a new operator at training (shown as Trainee) and adds them to Observatory-General (Staff) using `USERNAME@umbc.edu`. Joining includes General. SkyBot also invites them to Obs AI, Events, Shift Calling, Shift Trading, and Training. Repeat to retry missing memberships at the existing roster level. |
 | `operator remove USERNAME` | Removes a trained operator or trainee from the roster. They keep their Webex team membership and existing assignments. |
-| `operator level USERNAME training\|trained` | Changes an operator's level |
+| `operator level USERNAME training\|beginner\|intermediate\|expert` | Changes an operator's level |
 | `link session YYYY-MM-DD SPACE_ID` | Re-links the bot to an existing session space (recovery if sessions.csv is out of sync) |
 | `event add\|cancel YYYY-MM-DD HH:MM[-HH:MM] <title>` | Adds or cancels an observatory event (open house, tour, etc.) on the Events space |
 
@@ -356,11 +357,11 @@ Behavior:
 
 ### `claim` command detail
 
-Format: `claim YYYY-MM-DD SHIFT` — usable by Operators, Operators in Training, and admins. SkyBot matches roster emails case-insensitively. Works from any space the bot is in. The open-shift callout in Shift Trading shows the exact command. Trades can go to anyone eligible to claim.
+Format: `claim YYYY-MM-DD SHIFT` — usable by operators of any level and by admins. SkyBot matches roster emails case-insensitively. Works from any space the bot is in. The open-shift callout in Shift Trading shows the exact command. Trades can go to anyone eligible to claim.
 
 Nobody can hold both shifts of a pair on the same night (ES1/ES2, MS1/MS2, GS1/GS2), since the two overlap in time; `claim` and `trade` refuse it, including trades by admins. Shifts from different pairs (for example GS1 and ES2) are allowed. The same rule applies to the repeating weekly `schedule` command, which refuses to put a username on both shifts of a pair on the same weekday.
 
-Each pair can have at most one Operator in Training. Weekly schedule edits check the recurring
+Each pair can have at most one trainee. Weekly schedule edits check the recurring
 assignments and any upcoming one-night changes they affect. Claims and trades check who's assigned
 on the requested night. Changing someone to `training` requires fixing any conflicting upcoming
 assignments in the current or next cycle first.
@@ -431,7 +432,7 @@ Format: `schedule [next|YYYY-MM-DD] DAY SHIFT USERNAME` (admins only)
 - DAY: mon/tue/wed/thu/fri/sat/sun (or full name)
 - SHIFT: ES1/ES2/MS1/MS2/GS1/GS2
 - USERNAME is the short username from `operators`, such as `broslin1`.
-- Each pair on the same weekday can have at most one Operator in Training, and each person can hold only one shift in the pair.
+- Each pair on the same weekday can have at most one trainee, and each person can hold only one shift in the pair.
 
 Edits are saved immediately to that cycle's file in `data/schedules/` (named by the cycle's first night) and take effect for any session space created afterwards. Anyone can view with `schedule`, `schedule next`, or `schedule YYYY-MM-DD`.
 
@@ -523,10 +524,13 @@ If a shift is unassigned, the line is `1,1`. Read when the bot first needs that 
 ### Team roster and external members
 
 Anyone can use the four directory commands. For example, `riley — General member` on `roster` means Riley
-belongs to the team. `jane — Operator in training, Admin` means Jane is learning telescope operations
+belongs to the team. `jane — Operator · Trainee, Admin` means Jane is learning telescope operations
 and can manage SkyBot. External members are guests. SkyBot shows usernames and reads current team
 membership from Webex, so someone added in Webex appears on the roster too. The separate `operators`
-and `admins` lists show who has those roles in SkyBot. Long listings arrive as a single text attachment.
+and `admins` lists show who has those roles in SkyBot. Long listings arrive as a single text attachment. Operator announcements include only rostered
+operators with active access to Shift Calling and omit pending removals. SkyBot reports missing
+usernames to the sender. If the mention list exceeds the Webex message size limit, the remaining
+mentions appear in replies in the same thread.
 
 SkyBot saves each guest's email and the IDs of their original observing spaces in the git-ignored
 `data/external_members.csv`. The session list includes existing rooms named `Obs Ses YYYY-MM-DD`
@@ -548,7 +552,9 @@ Use a roster add command to enroll a returning teammate.
 
 SkyBot creates this git-ignored file on its first startup with the existing entries
 in `data/operators.csv`. The seed needs one UMBC username per row. Both files accept
-an optional level (`training` or `trained`), with `trained` as the default.
+an optional level (`training`, `beginner`, `intermediate`, or `expert`). The roster displays
+`training` as **Trainee**. Older `trained` rows and rows with no level appear as **Trained (level unassigned)**.
+An admin can assign experience with `operator level USERNAME LEVEL`.
 SkyBot derives each email as `username@umbc.edu` and ignores email columns in older
 files. The live roster is saved as `username,level`. Changes made through `operator add`, `operator level`, and `operator remove`
 are saved immediately and survive restarts. Use `operators` to view the usernames by level.

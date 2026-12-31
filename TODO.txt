@@ -3,6 +3,8 @@ SkyBot WebEx - TODO
 
 PROGRESS UPDATE - 2026-12-31
 ----------------------------
+  - operator add USERNAME starts new operators at training. Admins set experience with operator level USERNAME LEVEL.
+  - Operators show four experience levels. Admins can mention the crew in Shift Calling using @operators.
   - Add admin commands for full guest and team removal and for repairing missing space access.
     Protect the Director on all roster removal paths.
   - roster lists the staff team. operators, admins, and external show role-specific lists.

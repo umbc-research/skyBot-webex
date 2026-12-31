@@ -5,7 +5,14 @@ import os
 import tempfile
 
 TRAINING = "training"
-TRAINED = "trained"
+OPERATOR_LEVELS = (TRAINING, "beginner", "intermediate", "expert")
+LEGACY_TRAINED = "trained"
+
+
+def level_label(level):
+    if level == TRAINING:
+        return "Trainee"
+    return "Trained (level unassigned)" if level == LEGACY_TRAINED else level.capitalize()
 
 
 def operator_email(username):
@@ -13,7 +20,7 @@ def operator_email(username):
 
 
 def read_operators(path):
-    """Return {username: level}, defaulting to trained and ignoring legacy emails."""
+    """Return {username: level}, including older rows with emails or no stated experience."""
     operators = {}
     try:
         with open(path, newline="") as f:
@@ -23,8 +30,10 @@ def read_operators(path):
                 username, *fields = (field.strip().lower() for field in row)
                 if fields and "@" in fields[0]:
                     fields = fields[1:]
-                level = fields[0] if fields else TRAINED
-                if len(fields) > 1 or level not in (TRAINING, TRAINED):
+                level = fields[0] if fields else LEGACY_TRAINED
+                if level == "trainee":
+                    level = TRAINING
+                if len(fields) > 1 or level not in (*OPERATOR_LEVELS, LEGACY_TRAINED):
                     raise ValueError(f"Invalid roster row for {username}")
                 operators[username] = level
     except FileNotFoundError:
