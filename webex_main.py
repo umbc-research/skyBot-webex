@@ -29,7 +29,7 @@ from apscheduler.triggers.cron import CronTrigger
 from webex_client import STAFF_TEAM, WebExClient, normalize_room_id
 from ai_gateway import AIGateway, GatewayError
 from wiki_pages import PAGES_ROOT, find_excerpts
-from rosters import OPERATOR_LEVELS, TRAINEE, operator_email, read_operators, save_roster
+from rosters import OPERATOR_LEVELS, TRAINEE, member_email, operator_email, read_operators, save_roster, umbc_username
 from session_manager import SessionManager, SessionStateManager
 from events_manager import EventsManager
 from issue_reports import ISSUE_HELP, IssueReports, RequestTracker
@@ -52,8 +52,6 @@ TIMESHEETS_TITLE = "TIMESHEETS DUE"
 SESSION_LOCK = Lock()
 AI_TRANSCRIPT_LOCK = Lock()
 DIRECTOR_EMAIL = "proutyr1@umbc.edu"
-MEMBER_EMAIL = re.compile(r"[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+")
-UMBC_USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
 SHIFT_NAMES = ['ES1', 'ES2', 'MS1', 'MS2', 'GS1', 'GS2']
 SHIFT_LOG_HEADER = ['date', 'shift', 'operator', 'weather_call', 'outcome', 'missed']
 SHIFT_CHANGE_HEADER = ['time', 'when', 'shift', 'action', 'old_operator', 'new_operator', 'by']
@@ -615,7 +613,7 @@ class SkyBotWebEx:
                 "- `operator remove username` - Remove someone from the operator roster and keep their Webex team membership\n"
                 "- `operator level username trainee|beginner|intermediate|expert` - Change an existing operator's level\n"
                 "- `schedule [next] mon ES1 username` - Change this cycle's weekly schedule, or the next cycle's with `next` (you can also name any date inside a cycle)\n"
-                "- `trade YYYY-MM-DD SHIFT email` - Move any shift to someone else, even if it isn't yours\n"
+                "- `trade YYYY-MM-DD SHIFT username|email` - Move any shift to someone else, even if it isn't yours\n"
                 "- `drop YYYY-MM-DD SHIFT` - Open up any shift and ask for coverage\n"
                 "- Every shift change is logged and sent to the other admins as a direct message.\n"
                 "- `auto ms` - Midnight shifts follow the handbook calendar (the default: late October to late March)\n"
@@ -639,7 +637,8 @@ class SkyBotWebEx:
                 "observe, and helps you pick up or swap shifts.\n\n"
                 "**How to use it**\n"
                 "In a group space, @mention skyBot and then type a command, like `@skyBot sessions`. "
-                "In a direct message, just type the command.\n\n"
+                "In a direct message, just type the command.\n"
+                "For UMBC accounts, use a username or its full @umbc.edu address. Use the full email for outside accounts.\n\n"
                 "**Report a problem**\n"
                 "- `issue DESCRIPTION` - Start a support ticket draft, for example `@skyBot issue The east mirror door will not open.`\n"
                 "Mention @skyBot in each update in the same thread. Use `issue submit` to create the RT ticket or `issue cancel` to discard the draft.\n"
@@ -661,7 +660,7 @@ class SkyBotWebEx:
                 "**Shift schedule**\n"
                 "- `schedule` - The schedule for this cycle (about a month), plus any one-night changes. `schedule next` shows the next cycle\n"
                 f"- `claim {tomorrow} GS1` - Take a shift that has no operator yet\n"
-                f"- `trade {tomorrow} GS1 name@umbc.edu` - Give your own shift to someone else\n"
+                f"- `trade {tomorrow} GS1 username` - Give your own shift to someone else\n"
                 f"- `drop {tomorrow} GS1` - Give up your shift and ask for coverage\n\n"
                 "Shifts: ES = Evening Shift, MS = Midnight Shift, GS = Graveyard Shift, each with a 1 and a 2 "
                 "(ES1, ES2, MS1, MS2, GS1, GS2). Dates are YYYY-MM-DD, "
@@ -890,25 +889,22 @@ class SkyBotWebEx:
         external = args[0] == 'external'
         usage = "external add EMAIL" if external else "member add USERNAME"
         remove_usage = "external remove EMAIL" if external else "member remove USERNAME|EMAIL"
+        email = member_email(args[2]) if len(args) == 3 else None
         if len(args) != 3 or args[1] not in ("add", "remove"):
             reply = f"Use `{usage}` or `{remove_usage}`."
         elif args[1] == "remove":
-            target = args[2]
-            if not external and UMBC_USERNAME.fullmatch(target):
-                target = operator_email(target)
-            if not MEMBER_EMAIL.fullmatch(target):
+            if not email:
                 reply = f"Use `{remove_usage}`."
-            elif target == DIRECTOR_EMAIL:
+            elif email == DIRECTOR_EMAIL:
                 reply = "The Director is protected from removal."
             else:
-                reply = self._remove_member(target, external, sender)
-        elif external and not MEMBER_EMAIL.fullmatch(args[2]):
+                reply = self._remove_member(email, external, sender)
+        elif external and not email:
             reply = "Enter the guest’s full Webex email address."
-        elif not external and not UMBC_USERNAME.fullmatch(args[2]):
-            reply = "Enter a valid UMBC username."
+        elif not external and not umbc_username(args[2]):
+            reply = "Enter a valid UMBC username or @umbc.edu address."
         else:
             if external:
-                email = args[2]
                 rooms = self.client.staff_session_spaces()
                 guests = self._external_sessions()
                 if email not in guests:
@@ -916,7 +912,6 @@ class SkyBotWebEx:
                     save_roster(self.external_path, ((guest, *ids) for guest, ids in guests.items()))
                 spaces = [(rooms[r], r) for r in guests[email] if r in rooms] + [self.observing_plans]
             else:
-                email = operator_email(args[2])
                 spaces = self._general_spaces()
             reply = self._join_spaces(email, spaces, f"Retry with `{usage}` for the same person.")
         self.client.send_message(room_id, reply, parent_id=parent_id)
@@ -981,12 +976,13 @@ class SkyBotWebEx:
             return
 
         action, target = args[1:]
-        if UMBC_USERNAME.fullmatch(target):
-            email = operator_email(target)
+        username = umbc_username(target)
+        if username:
+            email = operator_email(username)
         elif action == 'remove' and target in self.admins:
             email = target  # Allow removal of legacy entries by their exact address.
         else:
-            self.client.send_message(room_id, "Enter a valid UMBC username.", parent_id=parent_id)
+            self.client.send_message(room_id, "Enter a valid UMBC username or @umbc.edu address.", parent_id=parent_id)
             return
 
         username = email.split('@', 1)[0]
@@ -1033,9 +1029,9 @@ class SkyBotWebEx:
             )
             return
 
-        username = args[2]
-        if username in ('0', '1') or not UMBC_USERNAME.fullmatch(username):
-            self.client.send_message(room_id, "Enter a valid UMBC username.", parent_id=parent_id)
+        username = umbc_username(args[2])
+        if not username or username in ('0', '1'):
+            self.client.send_message(room_id, "Enter a valid UMBC username or @umbc.edu address.", parent_id=parent_id)
             return
         roster = read_operators(self.operators_path)
         previous = roster.get(username)
@@ -1102,12 +1098,12 @@ class SkyBotWebEx:
         return confirmed, pending, added
 
     def _cmd_remove_operator(self, room_id, args, parent_id=None):
-        if len(args) != 3 or not UMBC_USERNAME.fullmatch(args[2]) or args[2] in ('0', '1'):
+        username = umbc_username(args[2]) if len(args) == 3 else None
+        if not username or username in ('0', '1'):
             self.client.send_message(room_id, "Use `operator remove USERNAME` with a UMBC username.",
                                      parent_id=parent_id)
             return
 
-        username = args[2]
         if operator_email(username) == DIRECTOR_EMAIL:
             self.client.send_message(room_id, "The Director is protected from removal.", parent_id=parent_id)
             return
@@ -1434,7 +1430,11 @@ class SkyBotWebEx:
             if not cycle:
                 return
             args = args[1:]
-        day_s, shift_s, username = args
+        day_s, shift_s, target = args
+        username = umbc_username(target)
+        if not username:
+            self.client.send_message(room_id, "Enter a valid UMBC username or @umbc.edu address.", parent_id=parent_id)
+            return
         reader = self._reader_for(cycle[0])
 
         conflict = self._weekly_pair_conflict(reader, cycle, day_s, shift_s, username)
@@ -1819,11 +1819,10 @@ class SkyBotWebEx:
     def _cmd_hours(self, room_id, cmd, person_email, parent_id=None):
         args = cmd.split()
         usage = "Use hours USERNAME YYYY-MM-DD with any date in the Sunday–Saturday week."
-        if (len(args) != 3 or not UMBC_USERNAME.fullmatch(args[1])
-                or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", args[2])):
+        username = umbc_username(args[1]) if len(args) == 3 else None
+        if not username or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", args[2]):
             self.client.send_message(room_id, usage, parent_id=parent_id)
             return
-        username = args[1]
         try:
             day = datetime.date.fromisoformat(args[2])
             sunday = day - datetime.timedelta(days=(day.weekday() + 1) % 7)
@@ -2068,12 +2067,12 @@ class SkyBotWebEx:
 
     @_with_session_lock
     def _cmd_trade_shift(self, room_id: str, cmd: str, person_email: str, parent_id: str = None):
-        """Handle trade YYYY-MM-DD SHIFT new_email. Allowed for the shift's owner or an admin."""
+        """Handle trade YYYY-MM-DD SHIFT USERNAME|EMAIL. Allowed for the shift's owner or an admin."""
         parts = cmd.split()
         if len(parts) != 4:
             self.client.send_message(
                 room_id,
-                "Usage: trade YYYY-MM-DD SHIFT new_email (e.g. trade 2026-05-03 GS1 person@umbc.edu)",
+                "Usage: trade YYYY-MM-DD SHIFT USERNAME|EMAIL (e.g. trade 2026-05-03 GS1 username)",
                 parent_id=parent_id
             )
             return
@@ -2093,7 +2092,10 @@ class SkyBotWebEx:
             self.client.send_message(room_id, msg, parent_id=parent_id)
             return
 
-        new_email = parts[3].lower()
+        new_email = member_email(parts[3])
+        if not new_email:
+            self.client.send_message(room_id, "Enter a UMBC username or a full email address.", parent_id=parent_id)
+            return
         levels = self._operator_levels()
         conflict = self._night_pair_conflict(target_date, shift_index, new_email, levels,
                                              f"{new_email} already has")

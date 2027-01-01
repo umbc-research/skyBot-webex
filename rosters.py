@@ -2,10 +2,27 @@
 
 import csv
 import os
+import re
 import tempfile
 
 TRAINEE = "trainee"
 OPERATOR_LEVELS = (TRAINEE, "beginner", "intermediate", "expert")
+UMBC_USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
+MEMBER_EMAIL = re.compile(r"[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+")
+
+
+def umbc_username(target):
+    """Accept the short UMBC ID or that same account's full address."""
+    username = target.strip().lower().removesuffix("@umbc.edu")
+    return username if UMBC_USERNAME.fullmatch(username) else None
+
+
+def member_email(target):
+    """Resolve a short UMBC ID or retain the domain of a full Webex address."""
+    target = target.strip().lower()
+    if UMBC_USERNAME.fullmatch(target):
+        return operator_email(target)
+    return target if MEMBER_EMAIL.fullmatch(target) else None
 
 
 def operator_email(username):

@@ -27,6 +27,11 @@ The Director (`proutyr1`) can grant or revoke admin access with
 saves the admin list from `.env` with that change applied. Later changes persist
 in `data/admins.csv` and take effect immediately.
 
+When a command asks for a UMBC account, enter the username shown in `operators` or the full
+`@umbc.edu` email. For example, `trade 2027-01-02 GS2 jane` and
+`trade 2027-01-02 GS2 jane@umbc.edu` select the same assignee. For someone outside UMBC,
+use their full Webex email in commands that accept external accounts.
+
 ### Finding someone on the team
 
 In Webex, send `@skyBot roster` to see everyone in Observatory-General (Staff). Each person appears

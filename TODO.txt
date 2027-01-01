@@ -4,6 +4,7 @@ SkyBot WebEx - TODO
 PROGRESS UPDATE - 2026-12-31
 ----------------------------
   - RT source links open the native Webex app through the existing public HTTPS webhook URL.
+  - Trade and other account commands accept UMBC usernames and full UMBC addresses.
   - Public help includes a worked example under help issue.
   - Issue intake requires opening details and collects mentioned replies. Tickets have short subjects, quoted messages and source links.
   - The issue command drafts tickets from Webex posts with wiki-assisted questions. Explicit submission includes source links in CSST-Observatory.

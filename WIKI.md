@@ -242,7 +242,9 @@ Y2lzY29zcGFyazov...,2026-06-29,1,0,0   ← day 1 (today)
 | `external` | Guests on the staff team registered with `external add`. |
 | `sessions` | Lists session status (GO/Cancelled/Pending/None) for today + next 3 days |
 
-All general commands work from any space the bot is in.
+All general commands work from any space the bot is in. Wherever a command asks for a UMBC
+username, the full `@umbc.edu` address works too. A bare username denotes a UMBC account.
+Use the full address to identify an outside account on commands that accept one.
 
 An unrecognized command gets a short reply pointing to `help`.
 
@@ -322,7 +324,7 @@ Require the sender's WebEx account to have admin access.
 | `check sessions` | Runs the 12:05 weather and session check on demand for tonight and the next two nights, with the usual session creation, cancellation, and Shift Calling updates |
 | `archive session` | Request moderator access, remove all other members and archive the current dated session space in Observatory-General (Staff) |
 | `create session YYYY-MM-DD` | Manually creates a session space for today/tomorrow/day after |
-| `trade YYYY-MM-DD SHIFT new_email` | Trades a shift for that night (shift owner, or any admin); updates the roster, space membership, posts announcement |
+| `trade YYYY-MM-DD SHIFT USERNAME\|EMAIL` | Trades a shift for that night (shift owner, or any admin); updates the roster, space membership, posts announcement |
 | `claim YYYY-MM-DD SHIFT` | Operators and admins can take an open shift for themselves (see below) |
 | `drop YYYY-MM-DD SHIFT` | Give up a shift so coverage is requested (shift owner, or any admin); see "Shift changes" |
 | `cancel` | Cancels today's session (must be sent from inside the session space) |
@@ -374,7 +376,7 @@ Format: `event add|cancel YYYY-MM-DD HH:MM[-HH:MM] <title>`
 
 ### `trade` command detail
 
-Format: `trade YYYY-MM-DD SHIFT new_email`
+Format: `trade YYYY-MM-DD SHIFT USERNAME|EMAIL`
 
 Valid shifts: ES1, ES2, MS1, MS2, GS1, GS2. Date must be within the next 3 days and have an existing session space.
 

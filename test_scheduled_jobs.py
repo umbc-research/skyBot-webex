@@ -551,9 +551,10 @@ def test_trade_permissions():
     assert bot._schedule_for(WED)[4][1] == "1"
     assert any("not an operator or admin" in t for room, t in bot.client.sent)
 
-    # Admin can assign an open shift directly
-    bot.handle_message("ROOM", "trade 2026-07-08 GS1 y@umbc.edu", "mod@umbc.edu")
+    # Admin can assign an open shift using the username from the public operator list.
+    bot.handle_message("ROOM", "trade 2026-07-08 gs1 Y", "mod@umbc.edu")
     assert bot._schedule_for(WED)[4][1] == "y@umbc.edu"
+    assert ("add", "SPACE1", "y@umbc.edu") in bot.client.members
 
 
 def _log_rows(bot):
@@ -627,7 +628,8 @@ def test_weekly_hours():
     with patch.object(webex_main.datetime, "datetime", wraps=real_dt.datetime) as clock:
         clock.now.return_value = real_dt.datetime(2026, 12, 14)
         for day in range(6, 13):
-            bot.handle_message("ROOM", f"skyBot hours H188 2026-12-{day:02d}", admin)
+            account = "H188" if day % 2 else "H188@UMBC.EDU"
+            bot.handle_message("ROOM", f"skyBot hours {account} 2026-12-{day:02d}", admin)
         assert len(set(bot.client.dms[-7:])) == 1
         recipient, report = bot.client.dms[-1]
         assert recipient == admin and "2026-12-06 through 2026-12-12" in report
@@ -1709,23 +1711,23 @@ def test_operator_commands_and_training_pairs():
         assert "operator add USERNAME`" in run("operator add a expert")
         assert "trainee|beginner|intermediate|expert" in run("operator level a unknown")
         assert "a@umbc.edu" not in bot._operator_levels()
-        assert "valid UMBC username" in run("operator add a@umbc.edu")
+        assert "valid UMBC username" in run("operator add a@other.edu")
         assert "not on the roster" in run("operator level a training")
 
         # Load the operator list through an existing cycle before adding anyone.
         assert "successfully" in run("schedule wed ES1 legacy")
-        assert "Operator · Trainee" in run("operator add A")
+        assert "Operator · Trainee" in run("operator add A@UMBC.EDU")
         assert "Operator · Trainee" in run("operator add b")
         assert "Operator · Trainee" in run("operator add c")
-        assert "Operator · Beginner" in run("operator level c beginner")
+        assert "Operator · Beginner" in run("operator level C@UMBC.EDU beginner")
         assert "already on the roster" in run("operator add a")
         roster = run("operators", "student@umbc.edu")
         assert "**Beginner** (2)\nc, legacy" in roster
         assert "**Trainee** (2)\na, b" in roster and "@" not in roster
 
         # A cycle's weekly assignments reject two trainees and accept a trained partner.
-        assert "successfully" in run("schedule next mon ES1 a")
-        assert "Only one trainee" in run("schedule next mon ES2 b")
+        assert "successfully" in run("schedule next mon ES1 A@UMBC.EDU")
+        assert "Only one trainee" in run("schedule next mon ES2 B@UMBC.EDU")
         assert "successfully" in run("schedule next mon ES2 c")
         assert "2026-07-20" in run("operator level c training")
 
@@ -1734,7 +1736,7 @@ def test_operator_commands_and_training_pairs():
         assert bot._schedule_for(WED)[1][1] == "a@umbc.edu"
         assert "2026-07-08" in run("operator level legacy training")
         assert "2026-07-08" in run("schedule wed ES1 b")
-        assert "Only one trainee" in run("trade 2026-07-08 ES1 b@umbc.edu")
+        assert "Only one trainee" in run("trade 2026-07-08 ES1 b")
         assert "successfully" in run("schedule thu GS1 a")
         assert "Only one trainee" in run("claim 2026-07-09 GS2", "b@umbc.edu")
         run("claim 2026-07-09 ES1", "b@umbc.edu")  # A different pair is allowed
@@ -1748,7 +1750,7 @@ def test_operator_commands_and_training_pairs():
         assert bot._schedule_for(THU)[5][1] == "b@umbc.edu"
 
         assert "Operator · Beginner" in run("operator level b beginner")
-        assert "successfully" in run("schedule next mon ES2 b")
+        assert "successfully" in run("schedule next mon ES2 B@UMBC.EDU")
         assert "2026-07-20" in run("operator level b training")
         bot = _cycle_bot(tmp)
         roster = run("operators", "student@umbc.edu")
@@ -1939,9 +1941,9 @@ def test_member_onboarding_and_directory():
     assert "permission" in run("external add guest@example.org", "manual@umbc.edu")
     assert "permission" in run("member add manual", "manual@umbc.edu")
     assert "valid UMBC username" in run("member add manual@example.com")
-    assert "email address" in run("external add guest")
+    assert "email address" in run("external add guest@")
     assert not bot.client.ensure_staff_team_member.called
-    assert "General, Events, Training, Obs AI" in run("member add MANUAL")
+    assert "General, Events, Training, Obs AI" in run("member add MANUAL@UMBC.EDU")
     bot.client.ensure_staff_team_member.assert_called_once_with("manual@umbc.edu")
     invited = bot.client.ensure_space_member
     assert [c.args for c in invited.call_args_list] == [(r, "manual@umbc.edu") for r in ("EVENTS", "TRAINING", "AI", "LOUNGE")]
@@ -2119,10 +2121,10 @@ def test_remove_operator():
             return client.send_message.call_args.args[1]
 
         assert "permission" in run("operator remove new", "new@umbc.edu")
-        for command in ("operator remove", "operator remove new legacy", "operator remove new@umbc.edu"):
+        for command in ("operator remove", "operator remove new legacy", "operator remove new@other.edu"):
             assert "operator remove USERNAME" in run(command)
         assert set(bot._operator_levels()) == {"legacy@umbc.edu", "new@umbc.edu"}
-        assert "Removed new" in run("skyBot OPERATOR REMOVE New")
+        assert "Removed new" in run("skyBot OPERATOR REMOVE New@UMBC.EDU")
         assert "not on the roster" in run("operator remove new")
         assert _cycle_bot(tmp)._operator_levels() == {"legacy@umbc.edu": "beginner"}
         assert "Removed legacy" in run("operator remove legacy")
@@ -2169,10 +2171,10 @@ def test_director_manages_admins():
         assert "Only the Director" in run("admin add student", "student@umbc.edu")
         assert "Use `admin add USERNAME`" in run("admin add")
         assert "valid UMBC username" in run("admin add new@example.org")
-        assert "always has admin access" in run("admin remove proutyr1")
+        assert "always has admin access" in run("admin remove PROUTYR1@UMBC.EDU")
         assert not os.path.exists(bot.admins_path)
 
-        assert "now an admin" in run("admin add NEW")
+        assert "now an admin" in run("admin add NEW@UMBC.EDU")
         assert [c.args for c in bot.client.ensure_space_member.call_args_list] == [
             ("PLANS", "new@umbc.edu"), ("LOUNGE", "new@umbc.edu")]
         assert "already an admin" in run("admin add new")
