@@ -128,8 +128,8 @@ data/operator_roster.csv   (created by the bot; not in git)
   Live roster maintained by the admin commands operator add, operator level, and operator remove.
   After a roster add, SkyBot ensures the operator belongs to Observatory-General (Staff).
   Each row contains a username and level (trainee, beginner, intermediate, or expert). SkyBot derives email
-  addresses as username@umbc.edu. Shift assignments allow at most one Operator in
-  Training per pair (ES1/ES2, MS1/MS2, GS1/GS2).
+  addresses as username@umbc.edu. Each fully staffed pair needs an Intermediate or Expert, as shown
+  in both roster and operators (ES1/ES2, MS1/MS2, GS1/GS2).
 
 data/obs_ai.jsonl   (created by the bot; not in git)
   One JSON record per gateway exchange, with UTC time, username, redacted prompt

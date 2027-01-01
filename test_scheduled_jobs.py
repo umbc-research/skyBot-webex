@@ -480,7 +480,7 @@ def _trade_bot():
     bot.state.set_session_for_day(1, parent_id="SPACE1")
     bot.operators_path = os.path.join(tempfile.mkdtemp(), "operators.csv")
     with open(bot.operators_path, "w") as f:
-        f.write("op1,op1@umbc.edu\nnew,new@umbc.edu\nother,Other@umbc.edu\nx,x@umbc.edu\ny,y@umbc.edu\n")
+        f.write("op1,op1@umbc.edu\nnew,intermediate\nother,Other@umbc.edu\nx,x@umbc.edu\ny,y@umbc.edu\n")
     return bot
 
 
@@ -1133,6 +1133,7 @@ def test_roster_command():
         f.write("solson1,solson1@umbc.edu\nbroslin1,broslin1@umbc.edu\n\n")
     bot.handle_message("R", "operators", "anyone@umbc.edu")
     text = bot.client.sent[-1][1]
+    assert "at least one Intermediate or Expert" in text
     assert "Admins" not in text
     assert "**Beginner** (2)\nbroslin1, solson1" in text, text
     assert "**Trainee** (0)\nnone" in text, text
@@ -1203,6 +1204,7 @@ def test_drop_logs_and_emails():
 
 def test_weekly_schedule_change_is_logged():
     bot = make_bot(WED, clear=True)
+    webex_main.save_roster(bot.operators_path, [("old", "intermediate"), ("new", "beginner")])
     bot.admins = ["a@umbc.edu"]
     week = [[["ES1", "old@umbc.edu"]] + [["X", "1"]] * 5 for _ in range(7)]
 
@@ -1254,6 +1256,7 @@ def test_no_holding_both_shifts_of_a_pair():
 
 def test_weekly_schedule_pair_check():
     bot = make_bot(WED, clear=True)
+    webex_main.save_roster(bot.operators_path, [("a", "expert"), ("b", "beginner"), ("z", "trainee")])
     week = [[["z", "z@umbc.edu"]] + [["X", "1"]] * 5 for _ in range(7)]
     week[0][0] = ["a", "a@umbc.edu"]  # only Monday ES1 belongs to "a"
     applied = []
@@ -1698,7 +1701,7 @@ def test_operator_commands_and_training_pairs():
     with tempfile.TemporaryDirectory() as tmp:
         bot = _cycle_bot(tmp)
         with open(bot.operators_path, "w") as f:
-            f.write("legacy\n")
+            f.write("legacy,expert\n")
         bot.state.set_session_for_day(1, parent_id="SPACE1")
         bot.state.set_session_for_day(2, parent_id="SPACE2")
 
@@ -1719,15 +1722,15 @@ def test_operator_commands_and_training_pairs():
         assert "Operator · Trainee" in run("operator add A@UMBC.EDU")
         assert "Operator · Trainee" in run("operator add b")
         assert "Operator · Trainee" in run("operator add c")
-        assert "Operator · Beginner" in run("operator level C@UMBC.EDU beginner")
+        assert "Operator · Intermediate" in run("operator level C@UMBC.EDU intermediate")
         assert "already on the roster" in run("operator add a")
         roster = run("operators", "student@umbc.edu")
-        assert "**Beginner** (2)\nc, legacy" in roster
+        assert "**Intermediate** (1)\nc" in roster
         assert "**Trainee** (2)\na, b" in roster and "@" not in roster
 
         # A cycle's weekly assignments reject two trainees and accept a trained partner.
         assert "successfully" in run("schedule next mon ES1 A@UMBC.EDU")
-        assert "Only one trainee" in run("schedule next mon ES2 B@UMBC.EDU")
+        assert "Intermediate or Expert" in run("schedule next mon ES2 B@UMBC.EDU")
         assert "successfully" in run("schedule next mon ES2 c")
         assert "2026-07-20" in run("operator level c training")
 
@@ -1736,9 +1739,9 @@ def test_operator_commands_and_training_pairs():
         assert bot._schedule_for(WED)[1][1] == "a@umbc.edu"
         assert "2026-07-08" in run("operator level legacy training")
         assert "2026-07-08" in run("schedule wed ES1 b")
-        assert "Only one trainee" in run("trade 2026-07-08 ES1 b")
+        assert "Intermediate or Expert" in run("trade 2026-07-08 ES1 b")
         assert "successfully" in run("schedule thu GS1 a")
-        assert "Only one trainee" in run("claim 2026-07-09 GS2", "b@umbc.edu")
+        assert "Intermediate or Expert" in run("claim 2026-07-09 GS2", "b@umbc.edu")
         run("claim 2026-07-09 ES1", "b@umbc.edu")  # A different pair is allowed
         assert bot._schedule_for(THU)[0][1] == "b@umbc.edu"
         assert bot._schedule_for(WED)[0][1] == "legacy@umbc.edu"
@@ -1750,14 +1753,48 @@ def test_operator_commands_and_training_pairs():
         assert bot._schedule_for(THU)[5][1] == "b@umbc.edu"
 
         assert "Operator · Beginner" in run("operator level b beginner")
+        assert "Intermediate or Expert" in run("schedule next mon ES2 B@UMBC.EDU")
+        assert "Operator · Expert" in run("operator level b expert")
         assert "successfully" in run("schedule next mon ES2 B@UMBC.EDU")
         assert "2026-07-20" in run("operator level b training")
         bot = _cycle_bot(tmp)
         roster = run("operators", "student@umbc.edu")
-        assert "**Beginner** (3)\nb, c, legacy" in roster
+        assert "**Expert** (2)\nb, legacy" in roster
         assert "**Trainee** (1)\na" in roster
         with open(bot.operators_path) as f:
-            assert f.read().splitlines() == ["a,trainee", "b,beginner", "c,beginner", "legacy,beginner"]
+            assert f.read().splitlines() == ["a,trainee", "b,expert", "c,intermediate", "legacy,expert"]
+
+
+def test_beginner_shift_pairs():
+    with tempfile.TemporaryDirectory() as tmp:
+        bot = _cycle_bot(tmp)
+        with open(bot.operators_path, "w") as f:
+            f.write("first,trained\nsecond,beginner\nsenior,intermediate\nlearner,trainee\n")
+        bot.state.set_session_for_day(1, parent_id="SPACE1")
+        def run(cmd, sender="mod@umbc.edu"):
+            bot.handle_message("ROOM", cmd, sender)
+            return bot.client.sent[-1][1]
+
+        run("claim 2026-07-08 GS2", "first@umbc.edu")
+        assert bot._schedule_for(WED)[5][1] == "first@umbc.edu"
+        assert "Intermediate or Expert" in run("claim 2026-07-08 GS1", "second@umbc.edu")
+        assert "Intermediate or Expert" in run("trade 2026-07-08 GS1 second@umbc.edu")
+        assert "Intermediate or Expert" in run("schedule wed GS1 second")
+        assert bot._schedule_for(WED)[4][1] == "1"
+        run("claim 2026-07-08 ES1", "second@umbc.edu")
+        assert bot._schedule_for(WED)[0][1] == "second@umbc.edu"
+        assert "Intermediate or Expert" in run("schedule wed ES2 first")
+        assert "successfully" in run("schedule wed ES2 senior")
+        assert "Intermediate or Expert" in run("operator level senior beginner")
+        assert bot._operator_levels()["senior@umbc.edu"] == "intermediate"
+        assert "Intermediate or Expert" in run("claim 2026-07-08 GS1", "learner@umbc.edu")
+        assert "Intermediate or Expert" in run("claim 2026-07-08 GS1", "mod@umbc.edu")
+        assert bot._schedule_for(WED)[4][1] == "1"
+        run("claim 2026-07-08 GS1", "senior@umbc.edu")
+        assert bot._schedule_for(WED)[4][1] == "senior@umbc.edu"
+        run("drop 2026-07-08 GS2", "first@umbc.edu")
+        run("claim 2026-07-08 GS2", "second@umbc.edu")
+        assert bot._schedule_for(WED)[5][1] == "second@umbc.edu"
 
 
 def test_operator_experience_and_mentions():
@@ -1964,6 +2001,7 @@ def test_member_onboarding_and_directory():
     create = next(c for c in bot.session_manager.calls if c[0] == "create_session_space")
     assert "guest@example.org" not in create[2]["operator_emails"]
     roster = run("roster", "manual@umbc.edu")
+    assert "at least one Intermediate or Expert" in roster
     assert "roster** (3)" in roster and "manual — General member" in roster
     assert "mod — Operator · Trainee | Admin" in roster and "guest — External member" in roster
     assert "@" not in roster and "bot —" not in roster
@@ -1974,6 +2012,7 @@ def test_member_onboarding_and_directory():
     def read_attachment(room_id, text, files, parent_id):
         with open(files[0]) as listing:
             entries = listing.read()
+        assert "at least one Intermediate or Expert" in entries
         assert "student000" in entries and "student399" in entries and "@" not in entries
         assert parent_id == "PARENT"
 
@@ -2224,7 +2263,7 @@ def test_schedules_are_per_cycle():
     D = real_dt.date
     tmp = tempfile.mkdtemp()
     with open(os.path.join(tmp, "operators.csv"), "w") as f:
-        f.write("a,a@umbc.edu\nb,b@umbc.edu\nc,c@umbc.edu\n")
+        f.write("a,intermediate\nb,b@umbc.edu\nc,c@umbc.edu\n")
     with open(os.path.join(tmp, "schedule.csv"), "w") as f:  # the old single schedule
         f.write(_schedule_text({(0, 0): "a,a@umbc.edu", (2, 4): "c,c@umbc.edu"}))
     bot = _cycle_bot(tmp)  # today is Wed 2026-07-08: this cycle is 06-22..07-19, the next 07-20..08-23
@@ -2407,6 +2446,7 @@ if __name__ == "__main__":
     test_leave_space_command()
     test_roster_command()
     test_operator_commands_and_training_pairs()
+    test_beginner_shift_pairs()
     test_operator_experience_and_mentions()
     test_operator_team_membership()
     test_operator_space_memberships()

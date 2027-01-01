@@ -78,7 +78,7 @@ Obs AI, Events, Shift Calling, Shift Trading, Training, Observing Plans, and Cre
 confirmed spaces and any still needed. Repeat `operator add` to retry at the saved roster level. The `operators` command groups the crew by experience:
 **Trainee**, **Beginner**, **Intermediate**, and **Expert**. Older `training` entries appear as trainees.
 Operators previously marked `trained` or listed without a level appear under **Beginner**. Each shift pair (ES1/ES2, MS1/MS2, GS1/GS2)
-can have at most one trainee.
+needs at least one Intermediate or Expert once both spots are filled. Operators can claim either slot, 1 or 2. Both `roster` and `operators` display this rule.
 
 ### Removing a teammate
 

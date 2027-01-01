@@ -52,6 +52,9 @@ TIMESHEETS_TITLE = "TIMESHEETS DUE"
 SESSION_LOCK = Lock()
 AI_TRANSCRIPT_LOCK = Lock()
 DIRECTOR_EMAIL = "proutyr1@umbc.edu"
+EXPERIENCED_LEVELS = ("intermediate", "expert")
+SHIFT_PAIR_RULE = ("You can claim either slot, 1 or 2. Once both slots in a shift pair (ES1/ES2, MS1/MS2, or GS1/GS2) "
+                   "are filled, at least one Intermediate or Expert operator must be on the pair.")
 SHIFT_NAMES = ['ES1', 'ES2', 'MS1', 'MS2', 'GS1', 'GS2']
 SHIFT_LOG_HEADER = ['date', 'shift', 'operator', 'weather_call', 'outcome', 'missed']
 SHIFT_CHANGE_HEADER = ['time', 'when', 'shift', 'action', 'old_operator', 'new_operator', 'by']
@@ -666,8 +669,8 @@ class SkyBotWebEx:
                 "(ES1, ES2, MS1, MS2, GS1, GS2). Dates are YYYY-MM-DD, "
                 "and `claim`, `trade` and `drop` work for tonight and the next two nights. "
                 "Operators of all levels and admins can claim shifts. Nobody can hold both "
-                "shifts of a pair (ES1 and ES2, MS1 and MS2, GS1 and GS2). Each pair can have at most one "
-                "trainee.\n\n"
+                "spots in a shift pair. "
+                f"{SHIFT_PAIR_RULE}\n\n"
                 "**Shift hours**\n"
                 "Shift hours change through the year as the nights get longer and shorter, and the long winter nights "
                 "(late October to late March) add the two Midnight shifts. Each session space shows that night's hours next to every shift, "
@@ -743,6 +746,8 @@ class SkyBotWebEx:
                         roles.append("Admin")
                     lines.append(f"- {email.split('@')[0]} — {' | '.join(roles) or 'General member'}")
                 msg = "\n".join(lines)
+        if cmd in ("roster", "operators"):
+            msg += "\n\n" + SHIFT_PAIR_RULE
         self._send_listing(room_id, msg, cmd, parent_id)
 
     def _send_listing(self, room_id, msg, cmd, parent_id):
@@ -1040,14 +1045,16 @@ class SkyBotWebEx:
             return
         level = (previous or TRAINEE) if adding else requested_level
 
-        if level == TRAINEE and previous != TRAINEE:
-            trainees = {operator_email(name) for name, status in roster.items() if status == TRAINEE}
-            conflict = self._training_level_conflict(operator_email(username), trainees)
+        if level not in EXPERIENCED_LEVELS and level != previous:
+            levels = {operator_email(name): status for name, status in roster.items()}
+            email = operator_email(username)
+            levels[email] = level
+            conflict = self._level_change_conflict(email, levels)
             if conflict:
                 date, first, second = conflict
                 self.client.send_message(
-                    room_id, f"Changing {username} to trainee would put two trainees "
-                    f"on {first}/{second} on {date}. Change those assignments first.", parent_id=parent_id
+                    room_id, f"Changing {username} to {level} would leave {first}/{second} on {date} "
+                    "without an Intermediate or Expert operator. Change those assignments first.", parent_id=parent_id
                 )
                 return
 
@@ -1116,10 +1123,8 @@ class SkyBotWebEx:
             reply = f"{username} is not on the roster."
         self.client.send_message(room_id, reply, parent_id=parent_id)
 
-    def _training_level_conflict(self, email, trainees):
+    def _level_change_conflict(self, email, levels):
         """Find an upcoming weekly or one-night pairing that a level change would invalidate."""
-        if not trainees:
-            return None
         today = datetime.date.today()
         next_start = shifts.cycle_bounds(today)[1] + datetime.timedelta(days=1)
         last = shifts.cycle_bounds(next_start)[1]
@@ -1129,8 +1134,8 @@ class SkyBotWebEx:
             for schedule in (weekly, self._schedule_for(date)):
                 for first in range(0, len(SHIFT_NAMES), 2):
                     second = first + 1
-                    holders = {str(schedule[i][1]).lower() for i in (first, second)}
-                    if email in holders and holders & trainees:
+                    holders = (str(schedule[first][1]).lower(), str(schedule[second][1]).lower())
+                    if email in holders and self._pair_needs_experience(*holders, levels):
                         return date, SHIFT_NAMES[first], SHIFT_NAMES[second]
         return None
 
@@ -1374,6 +1379,16 @@ class SkyBotWebEx:
         }
         self.client.send_message(room_id, messages[mode], parent_id=parent_id)
 
+    @staticmethod
+    def _pair_needs_experience(first_email, second_email, levels):
+        return all(email not in ("", "0", "1") and levels.get(email) not in EXPERIENCED_LEVELS
+                   for email in (first_email, second_email))
+
+    def _pair_level_conflict(self, email, partner_email, levels, shift, partner, when):
+        if self._pair_needs_experience(email, partner_email, levels):
+            return f"{shift}/{partner} on {when} needs at least one Intermediate or Expert operator."
+        return None
+
     def _weekly_pair_conflict(self, reader, cycle, day_s: str, shift_s: str, username: str):
         """Explain a conflict with the partner shift in the weekly or one-night schedule."""
         day_s, shift_s = day_s.lower(), shift_s.upper()
@@ -1385,17 +1400,16 @@ class SkyBotWebEx:
         partner_name, partner_email = reader.schedule[day][partner]
         partner_shift = SHIFT_NAMES[partner]
         day_name = DAY_FULL_NAMES[day].capitalize()
-        operators = read_operators(self.operators_path)
-        level = operators.get(username.lower())
-        email = operator_email(username.lower()) if level else None
+        levels = self._operator_levels()
+        email = operator_email(username.lower())
         if str(partner_name).lower() == username.lower() or email == str(partner_email).lower():
             return (f"{username} already has {partner_shift} on {day_name}s in this cycle, which overlaps "
                     f"{shift_s}. Nobody can hold both shifts of a pair.")
 
-        trainees = {operator_email(name) for name, status in operators.items() if status == TRAINEE}
-        if level == TRAINEE and str(partner_email).lower() in trainees:
-            return (f"{partner_shift} on {day_name}s already has a trainee. "
-                    f"Only one trainee can be assigned to the {shift_s}/{partner_shift} pair.")
+        conflict = self._pair_level_conflict(email, str(partner_email).lower(), levels, shift_s,
+                                             partner_shift, f"{day_name}s")
+        if conflict:
+            return conflict
 
         today = datetime.date.today()
         for (date, i), holder in sorted(self.shift_overrides.items()):
@@ -1405,9 +1419,9 @@ class SkyBotWebEx:
             if email == holder.lower():
                 return (f"{username} already has {partner_shift} on {date}, which overlaps {shift_s}. "
                         "Nobody can hold both shifts of a pair.")
-            if level == TRAINEE and holder.lower() in trainees:
-                return (f"{partner_shift} on {date} already has a trainee. "
-                        f"Only one trainee can be assigned to the {shift_s}/{partner_shift} pair.")
+            conflict = self._pair_level_conflict(email, holder.lower(), levels, shift_s, partner_shift, date)
+            if conflict:
+                return conflict
         return None
 
     @_with_session_lock
@@ -1972,10 +1986,7 @@ class SkyBotWebEx:
         if partner_email == email:
             return (f"{subject} {partner} on {date}, which overlaps {shift}. "
                     "Nobody can hold both shifts of a pair.")
-        if levels.get(email) == levels.get(partner_email) == TRAINEE:
-            return (f"{partner} on {date} already has a trainee. "
-                    f"Only one trainee can be assigned to the {shift}/{partner} pair.")
-        return None
+        return self._pair_level_conflict(email, partner_email, levels, shift, partner, date)
 
     def _assign_shift(self, room_id, parent_id, target_date, shift_name, shift_index,
                       space_id, old_email: str, new_email: str, by: str):

@@ -394,9 +394,9 @@ Format: `claim YYYY-MM-DD SHIFT` — usable by operators of any level and by adm
 
 Nobody can hold both shifts of a pair on the same night (ES1/ES2, MS1/MS2, GS1/GS2), since the two overlap in time; `claim` and `trade` refuse it, including trades by admins. Shifts from different pairs (for example GS1 and ES2) are allowed. The same rule applies to the repeating weekly `schedule` command, which refuses to put a username on both shifts of a pair on the same weekday.
 
-Each pair can have at most one trainee. Weekly schedule edits check the recurring
+Each pair needs at least one Intermediate or Expert once both spots are filled. Operators can claim either slot, 1 or 2. Both `roster` and `operators` display this rule. Weekly schedule edits check the recurring
 assignments and any upcoming one-night changes they affect. Claims and trades check who's assigned
-on the requested night. Changing someone to `trainee` requires fixing any conflicting upcoming
+on the requested night. Changing someone to `trainee` or `beginner` requires fixing any conflicting upcoming
 assignments in the current or next cycle first.
 
 Only open shifts ("Operator needed") can be claimed; an assigned shift is refused with a pointer to `trade`. The sender is added to the session space, an announcement is posted there with the updated roster, and the sender gets a confirmation.
@@ -465,7 +465,7 @@ Format: `schedule [next|YYYY-MM-DD] DAY SHIFT USERNAME` (admins only)
 - DAY: mon/tue/wed/thu/fri/sat/sun (or full name)
 - SHIFT: ES1/ES2/MS1/MS2/GS1/GS2
 - USERNAME is the short username from `operators`, such as `broslin1`.
-- Each pair on the same weekday can have at most one trainee, and each person can hold only one shift in the pair.
+- Each fully staffed pair on a weekday needs an Intermediate or Expert, and each person can hold only one shift in the pair.
 
 Edits are saved immediately to that cycle's file in `data/schedules/` (named by the cycle's first night) and take effect for any session space created afterwards. Anyone can view with `schedule`, `schedule next`, or `schedule YYYY-MM-DD`.
 
