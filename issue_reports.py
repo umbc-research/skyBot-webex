@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import tempfile
 from threading import Lock
+from urllib.parse import urlencode, urlsplit, urlunsplit
 from uuid import UUID
 
 import requests
@@ -51,8 +52,19 @@ class RTRejected(Exception):
 
 
 class RequestTracker:
-    def __init__(self, token):
+    def __init__(self, token, webhook_url):
+        self.webhook_url = webhook_url
         self.headers = {"Authorization": f"token {token}", "Accept": "application/json"}
+
+    def webex_link(self, space_uuid, message_uuid=None):
+        # RT accepts HTTPS anchors. The service hands the UUIDs to the Webex app.
+        url = urlsplit(self.webhook_url)
+        if url.scheme != "https" or not url.hostname or url.username is not None:
+            raise ValueError("Set WEBHOOK_URL to the public HTTPS webhook address.")
+        params = {"space": str(UUID(space_uuid))}
+        if message_uuid:
+            params["message"] = str(UUID(message_uuid))
+        return urlunsplit((url.scheme, url.netloc, url.path, urlencode(params), ""))
 
     def create(self, report, space_link, post_link, opening_id):
         source_author = report.original_author or report.reporter
@@ -60,7 +72,7 @@ class RequestTracker:
         if source_author != report.reporter:
             attribution += f"<br>Original poster: {escape(source_author)}"
         session = SPACE_LINK.fullmatch(report.session_link)
-        session_url = f"https://web.webex.com/spaces/{session[1].lower()}" if session else None
+        session_url = self.webex_link(session[1]) if session else None
         label = "Observing session space" if session_url == space_link else "Space"
         content = [
             f"<p>{attribution}</p>",
@@ -102,9 +114,10 @@ class RequestTracker:
             raise ValueError("RT did not return a ticket number")
         return number
 
-    def find(self, reference, post_link):
+    def find(self, reference, post_link, previous_link):
         # Previous releases put the thread reference in the subject.
-        query = f"Queue = '{RT_QUEUE}' AND (RefersTo = '{post_link}' OR Subject LIKE '[{reference}]')"
+        query = (f"Queue = '{RT_QUEUE}' AND (RefersTo = '{post_link}' OR RefersTo = '{previous_link}' "
+                 f"OR Subject LIKE '[{reference}]')")
         response = requests.get(RT_SITE + "/REST/2.0/tickets", params={"query": query},
                                 headers=self.headers, timeout=(5, 30), allow_redirects=False)
         if response.status_code != 200:
@@ -243,8 +256,10 @@ class IssueReports:
             if message_id in report.seen:
                 return
             opening_id = report.opening_message_id or root
-            space_link = "https://web.webex.com/spaces/" + webex_uuid(room, "ROOM")
-            post_link = space_link + "?activityId=" + webex_uuid(opening_id, "MESSAGE")
+            space_uuid = webex_uuid(room, "ROOM")
+            message_uuid = webex_uuid(opening_id, "MESSAGE")
+            space_link = self.rt.webex_link(space_uuid)
+            post_link = self.rt.webex_link(space_uuid, message_uuid)
             report.seen.append(message_id)
             if report.phase == "open" and text and command not in ("cancel", "submit"):
                 detail = self.gateway.redact(text)
@@ -261,7 +276,8 @@ class IssueReports:
                 return
             if report.phase in ("filing", "unconfirmed"):
                 try:
-                    report.number = self.rt.find(reference, post_link) or ""
+                    previous_link = f"https://web.webex.com/spaces/{space_uuid}?activityId={message_uuid}"
+                    report.number = self.rt.find(reference, post_link, previous_link) or ""
                 except (requests.RequestException, ValueError, TypeError, KeyError):
                     reply(f"Could not verify the RT result. Ask an admin to check the ticket for {post_link} in RT.")
                     return

@@ -108,7 +108,8 @@ SkyBot replies in the thread and can consult the observatory wiki to ask a follo
 | `@skyBot issue cancel` | Discards the draft before filing. |
 
 The ticket includes a short subject, the reporter's original messages in plain text, and links to
-the opening issue message and its space. In a dated session space, the space link identifies
+the opening issue message and its space. These links open the Webex app. If your browser asks,
+choose **Open Webex** and use the account that belongs to that space. In a dated session space, the space link identifies
 the observing session. For a session reported elsewhere, include the session link or `Obs Ses YYYY-MM-DD`.
 Drafts survive a SkyBot restart. Use a separate thread for each issue.
 

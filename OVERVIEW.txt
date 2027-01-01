@@ -34,6 +34,7 @@ wiki_pages.py
 WEBHOOK SERVER
 --------------
 webhook_server.py
+  RT links use a GET on the public webhook URL to open a Webex space or message in the app.
   Flask app that receives incoming HTTP POST requests from WebEx.
   When a message is sent in a space where the bot is @mentioned, WebEx calls
   the /webhook endpoint here. The server verifies the signature and uses the sender and

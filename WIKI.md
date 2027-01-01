@@ -262,6 +262,12 @@ When applicable, include the observing session’s link or `Obs Ses YYYY-MM-DD`.
 space the source space doubles as the session link. The threaded receipt includes the RT number,
 summary and an Open ticket button.
 
+RT links use the public HTTPS address from `WEBHOOK_URL`. A browser GET on the existing
+webhook path with a space UUID and optional message UUID redirects to the Webex app.
+The reader needs access to the destination space. For an older ticket containing
+`https://web.webex.com/spaces/SPACE_UUID?activityId=MESSAGE_UUID`, the equivalent app
+link is `webexteams://im?space=SPACE_UUID&message=MESSAGE_UUID`.
+
 Drafts and receipts persist in `data/issue_reports/`. New tickets use RT’s `RefersTo` link to
 the opening issue message for recovery after an interrupted submission. SkyBot can also find
 older tickets by their subject reference. Send `@skyBot issue` in the thread to check an

@@ -1312,7 +1312,7 @@ def test_issue_reporting():
         (Path(tmp) / "data").mkdir()
         (Path(tmp) / "genai").mkdir()
         (Path(tmp) / "genai" / "guardrails.md").write_text("Use clear language.")
-        env = {"OBS_AI_SPACE": "", "RT_TOKEN": "rt-secret",
+        env = {"OBS_AI_SPACE": "", "RT_TOKEN": "rt-secret", "WEBHOOK_URL": "https://obs.example.edu/webhook",
                "GATEWAY": "https://gateway.example.edu", "APIKEY": "ai-secret", "AI_MODEL": "model"}
         with patch.object(webex_main, "WEBEX_DIR", tmp), patch.dict(os.environ, env), \
                 patch.object(webex_main, "WebExClient", return_value=FakeClient()):
@@ -1398,10 +1398,20 @@ def test_issue_reporting():
             transcript = [part.get_text() for part in html.find_all("pre")]
             assert transcript[1:] == ["skyBot issue The dome shutter stalled. RT_TOKEN=[redacted]",
                                       "skyBot West dome, while closing.\n<no sound> & no motion."]
-            link = "https://web.webex.com/spaces/" + room_uuid
-            original = link + "?activityId=" + str(uuid5(NAMESPACE_URL, "observatory/test/M1"))
+            link = "https://obs.example.edu/webhook?space=" + room_uuid
+            original = link + "&message=" + str(uuid5(NAMESPACE_URL, "observatory/test/M1"))
             assert [tag["href"] for tag in html.find_all("a")] == [link, original]
             assert payload["RefersTo"] == original
+            import webhook_server
+            from urllib.parse import urlsplit
+            http = webhook_server.app.test_client()
+            for url in (link, original):
+                parsed = urlsplit(url)
+                result = http.get(parsed.path + "?" + parsed.query)
+                assert result.status_code == 302
+                assert result.headers["Location"] == "webexteams://im?" + parsed.query
+            assert http.get("/webhook?space=hello").status_code == 400
+            assert http.get("/webhook?space=" + room_uuid + "&message=invalid").status_code == 400
             reader.api.messages.get.assert_not_called()
             assert post.call_args.kwargs["allow_redirects"] is False
             assert "rt-secret" not in str(ai.call_args_list)
@@ -1433,7 +1443,11 @@ def test_issue_reporting():
             inbound("R4", "submit", "R1")
             assert "RT #456" in send.call_args.args[1]
             post.assert_called_once()
-            assert "SkyBot-" in search.call_args.kwargs["params"]["query"]
+            lookup = search.call_args.kwargs["params"]["query"]
+            recovered_uuid = str(uuid5(NAMESPACE_URL, "observatory/test/R1"))
+            assert f"RefersTo = '{link}&message={recovered_uuid}'" in lookup
+            assert f"RefersTo = 'https://web.webex.com/spaces/{room_uuid}?activityId={recovered_uuid}'" in lookup
+            assert "SkyBot-" in lookup
 
         # A Webex error after filing can retry the receipt without a second RT write.
         with patch.object(gateway, "_request", return_value=ready), \
@@ -1466,8 +1480,8 @@ def test_issue_reporting():
             post.assert_not_called()
             inbound("S4", "submit", "S1")
             body = post.call_args.kwargs["json"]["Content"]
-            assert f'href="https://web.webex.com/spaces/{session_uuid}">Open observing session' in body
-            assert f'href="https://web.webex.com/spaces/{room_uuid}">Crew Lounge' in body
+            assert f'href="https://obs.example.edu/webhook?space={session_uuid}">Open observing session' in body
+            assert f'href="https://obs.example.edu/webhook?space={room_uuid}">Crew Lounge' in body
 
         # Ordinary posts, including ones in the old reporting space, must never start intake.
         with patch.object(bot.issues, "handle") as intake:

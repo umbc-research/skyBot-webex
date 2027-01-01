@@ -137,7 +137,7 @@ class SkyBotWebEx:
                 logging.getLogger(__name__).warning("Obs AI requires an HTTPS GATEWAY base URL.")
 
         self.issues = IssueReports(Path(WEBEX_DIR) / "data" / "issue_reports", self.client, self.ai_gateway,
-                                   RequestTracker(rt_token) if rt_token else None)
+                                   RequestTracker(rt_token, os.getenv("WEBHOOK_URL", "")) if rt_token else None)
         self.events = EventsManager(self.client, self.events_space_id)
 
         # Schedule coordinator email (for uncancel notifications)

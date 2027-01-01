@@ -4,7 +4,9 @@ WebEx Webhook Server for SkyBot
 Receives incoming messages from WebEx and routes them to the bot.
 """
 
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, redirect
+from urllib.parse import urlencode
+from uuid import UUID
 import hmac
 import logging
 import threading
@@ -37,6 +39,20 @@ def health_check():
         'status': 'healthy',
         'bot_connected': _bot is not None
     })
+
+
+@app.route('/webhook', methods=['GET'])
+def open_webex_link():
+    """Open a space or message from an RT HTTPS link using Webex’s native link format."""
+    params = {}
+    for key in ("space", "message"):
+        if key == "message" and key not in request.args:
+            continue
+        try:
+            params[key] = str(UUID(request.args.get(key, "")))
+        except ValueError:
+            return "Invalid Webex space or message ID.", 400
+    return redirect("webexteams://im?" + urlencode(params))
 
 
 @app.route('/webhook', methods=['POST'])
