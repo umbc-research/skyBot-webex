@@ -116,8 +116,8 @@ Team roster commands
   memberships. Only the Director can remove another admin. The Director is protected.
   data/member_removals.csv tracks unfinished removals and prevents stale session invitations.
   @operators MESSAGE lets an admin mention the operator roster in Shift Calling.
-  roster lists current Observatory-General (Staff) members by username and role.
-  operators lists telescope crew by level, admins lists bot admins, and external lists guests.
+  roster lists current Observatory-General (Staff) members by first name, username, and role.
+  operators lists first names and usernames by level, admins lists bot admins, and external lists guests.
   member add USERNAME enrolls a general member in General, Events, Training, and Obs AI.
   external add EMAIL enrolls a guest in General and existing dated observing rooms with posting access.
   data/external_members.csv stores each guest's original room IDs for retries across restarts.

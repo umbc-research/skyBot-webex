@@ -35,7 +35,7 @@ use their full Webex email in commands that accept external accounts.
 ### Finding someone on the team
 
 In Webex, send `@skyBot roster` to see everyone in Observatory-General (Staff). Each person appears
-once by username, including teammates added directly in Webex. For example, `jane — Operator · Trainee, Admin`
+once, including teammates added directly in Webex. Both `roster` and `operators` show Webex first names with usernames in parentheses, such as `Roy (proutyr1)`. If Webex has no first name, SkyBot shows the username alone. For example, `Jane (jane) — Operator · Trainee | Admin`
 means Jane is learning to operate the telescope and can manage SkyBot. General members participate in team
 activities. External members are guests. Anyone can send `operators` for the telescope crew grouped by training
 level, `admins` for bot admins, or `external` for guests.

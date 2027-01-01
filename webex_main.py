@@ -654,8 +654,8 @@ class SkyBotWebEx:
                 "**Sessions and shifts**\n"
                 "- `sessions` - Which upcoming nights are GO, cancelled, or still pending\n"
                 "\n**Who’s on the team?**\n"
-                "- `roster` - Everyone on the staff team, listed once by username with their roles\n"
-                "- `operators` - Telescope crew, grouped by experience: trainee, beginner, intermediate, and expert\n"
+                "- `roster` - Everyone on the staff team, listed by first name and username with their roles\n"
+                "- `operators` - First names and usernames of telescope crew, grouped by experience: trainee, beginner, intermediate, and expert\n"
                 "- `admins` - People who can manage SkyBot\n"
                 "- `external` - Guests on the staff team\n"
                 "General members join General, Events, Training, and Obs AI. Operators also join Shift Calling and Shift Trading. Operators, admins, and guests join Observing Plans. "
@@ -719,22 +719,32 @@ class SkyBotWebEx:
             names = sorted(names)
             return f"**{title}** ({len(names)})\n{', '.join(names) if names else 'none'}"
 
+        def person_label(email, names):
+            username = email.split('@', 1)[0]
+            first = " ".join(names.get(email, "").split())
+            if not first or "@" in first:
+                return username
+            return f"{first} ({username})"
+
         if cmd == 'admins':
             msg = section("Admins", {email.split('@')[0].lower() for email in self.admins})
         elif cmd == 'operators':
             operators = read_operators(self.operators_path)
-            msg = "\n\n".join(section(level.capitalize(), (name for name, role in operators.items() if role == level))
+            names = self.client.roster_first_names([operator_email(name) for name in operators])
+            msg = "\n\n".join(section(level.capitalize(), (person_label(operator_email(name), names)
+                                                         for name, role in operators.items() if role == level))
                               for level in OPERATOR_LEVELS)
         else:
-            members = self.client.staff_member_emails()
             guests = self._external_sessions()
             if cmd == 'external':
+                members = self.client.staff_member_emails()
                 msg = section("External members", (email.split('@')[0] for email in members if email in guests))
             else:
+                members = self.client.roster_first_names()
                 admins = set(self.admins)
                 operators = self._operator_levels()
                 lines = [f"**Observatory team roster** ({len(members)})",
-                         "Each line shows a username and their roles. General members take part in team activities. "
+                         "Each line shows a first name (when available), username, and roles. General members take part in team activities. "
                          "External members are guests. Operators staff telescope shifts. Admins manage SkyBot."]
                 for email in sorted(members):
                     roles = []
@@ -744,7 +754,7 @@ class SkyBotWebEx:
                         roles.append(f"Operator · {operators[email].capitalize()}")
                     if email in admins:
                         roles.append("Admin")
-                    lines.append(f"- {email.split('@')[0]} — {' | '.join(roles) or 'General member'}")
+                    lines.append(f"- {person_label(email, members)} — {' | '.join(roles) or 'General member'}")
                 msg = "\n".join(lines)
         if cmd in ("roster", "operators"):
             msg += "\n\n" + SHIFT_PAIR_RULE

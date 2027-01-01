@@ -236,8 +236,8 @@ Y2lzY29zcGFyazov...,2026-06-29,1,0,0   ← day 1 (today)
 | `details today` | Same but only tonight |
 | `details extended` | Cloud cover 18:00–10:00 (includes morning hours) |
 | `schedule` / `schedule next` / `schedule YYYY-MM-DD` | Shows the weekly schedule for this cycle, the next cycle, or the cycle containing that date, as a grid of usernames (MS columns only while midnight shifts run), plus one-night changes from `claim`/`trade`/`drop`. Anyone can run it; only this cycle and the next can be shown |
-| `roster` | Everyone on the live Observatory-General (Staff) team, once per account. Each username has its roles alongside it. |
-| `operators` | Telescope operators grouped by experience: trainee, beginner, intermediate, and expert. |
+| `roster` | Everyone on the live Observatory-General (Staff) team, once per account. Shows first name (username) and roles. |
+| `operators` | First names and usernames of telescope operators grouped by experience: trainee, beginner, intermediate, and expert. |
 | `admins` | People with permission to manage SkyBot. |
 | `external` | Guests on the staff team registered with `external add`. |
 | `sessions` | Lists session status (GO/Cancelled/Pending/None) for today + next 3 days |
@@ -559,9 +559,9 @@ If a shift is unassigned, the line is `1,1`. Read when the bot first needs that 
 
 ### Team roster and external members
 
-Anyone can use the four directory commands. For example, `riley — General member` on `roster` means Riley
-belongs to the team. `jane — Operator · Trainee, Admin` means Jane is learning telescope operations
-and can manage SkyBot. External members are guests. SkyBot shows usernames and reads current team
+Anyone can use the four directory commands. For example, `Riley (riley) — General member` on `roster` means Riley
+belongs to the team. `Jane (jane) — Operator · Trainee | Admin` means Jane is learning telescope operations
+and can manage SkyBot. External members are guests. Both `roster` and `operators` use the username alone if Webex does not supply a first name. SkyBot reads current team
 membership from Webex, so someone added in Webex appears on the roster too. The separate `operators`
 and `admins` lists show who has those roles in SkyBot. Long listings arrive as a single text attachment. Operator announcements include only rostered
 operators with active access to Shift Calling and omit pending removals. SkyBot reports missing

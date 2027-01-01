@@ -196,11 +196,46 @@ class WebExClient:
 
     # === Membership Operations ===
 
-    def staff_member_emails(self):
-        """Read the current staff team directory, omitting SkyBot itself."""
-        return {(member.personEmail or "").strip().lower()
+    def _staff_member_ids(self):
+        return {member.personEmail.strip().lower(): member.personId
                 for member in self.api.team_memberships.list(teamId=self.obs_team_id)
                 if member.personId != self.bot_id and member.personEmail}
+
+    def staff_member_emails(self):
+        """Read the current staff team directory, omitting SkyBot itself."""
+        return set(self._staff_member_ids())
+
+    def roster_first_names(self, emails=None):
+        """Return email -> first name for the team, or for the requested operator accounts."""
+        try:
+            members = self._staff_member_ids()
+        except Exception:
+            if emails is None:
+                raise  # The team roster itself is unavailable.
+            log.exception("Could not look up staff team names for the operator roster")
+            return {}
+        names = dict.fromkeys(members if emails is None else emails, "")
+        ids = list(dict.fromkeys(members[email] for email in names if members.get(email)))
+        by_id = {}
+        # Webex accepts up to 85 IDs in one People request.
+        for offset in range(0, len(ids), 85):
+            try:
+                for person in self.api.people.list(id=",".join(ids[offset:offset + 85])):
+                    by_id[person.id] = person.firstName or ""
+            except Exception:
+                log.exception("Could not look up first names for a group of staff team members")
+        for email in names:
+            if email in members:
+                names[email] = by_id.get(members[email], "")
+            else:
+                # An operator can be on the local roster before the team invitation succeeds.
+                try:
+                    people = self.api.people.list(email=email)
+                    names[email] = next((p.firstName or "" for p in people
+                                         if email in {e.lower() for e in p.emails or []}), "")
+                except Exception:
+                    log.exception("Could not look up a first name for an operator")
+        return names
 
     def space_member_emails(self, room_id):
         """Return the email addresses Webex lists as members of this space."""

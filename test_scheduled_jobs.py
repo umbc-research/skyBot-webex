@@ -39,6 +39,7 @@ class FakeClient:
         self.members = []  # ("add"|"remove", room_id, email)
         self.ensure_staff_team_member = Mock()
         self.ensure_space_member = Mock()
+        self.roster_first_names = Mock(return_value={})
         self.dms = []  # (email, text)
         self.cards = []  # (room_id, attachments)
 
@@ -1961,13 +1962,18 @@ def test_member_onboarding_and_directory():
     webex.api = Mock()
     webex.bot_id, webex.obs_team_id = "BOT", "STAFF"
     webex.api.team_memberships.list.return_value = [
-        types.SimpleNamespace(personEmail=email, personId=pid) for email, pid in
-        [("Bot@umbc.edu", "BOT"), ("Manual@umbc.edu", "1"), ("guest@example.org", "2"),
-         ("MOD@umbc.edu", "3")]]
+        types.SimpleNamespace(personEmail=email, personId=pid, personDisplayName=name) for email, pid, name in
+        [("Bot@umbc.edu", "BOT", "SkyBot"), ("Manual@umbc.edu", "1", "Avery Lee"),
+         ("guest@example.org", "2", "guest@example.org"), ("MOD@umbc.edu", "3", "Morgan Diaz")]]
     rooms = [types.SimpleNamespace(id=rid, title=title, teamId=team) for rid, title, team in
              [("NIGHT", "Obs Ses 2026-07-01", "STAFF"), ("ELSE", "Obs Ses 2026-07-02", "OTHER"),
               ("GENERAL", "General", "STAFF")]]
     webex.api.rooms.list.return_value = rooms
+    people = [types.SimpleNamespace(id=pid, firstName=name) for pid, name in
+              [("1", "Avery"), ("2", "guest@example.org"), ("3", "Roy")]]
+    webex.api.people.list.side_effect = lambda **kw: people if "id" in kw else [
+        types.SimpleNamespace(emails=["recent@umbc.edu"], firstName="Sam")]
+    bot.client.roster_first_names = webex.roster_first_names
     bot.client.staff_member_emails = webex.staff_member_emails
     bot.client.staff_session_spaces = webex.staff_session_spaces
 
@@ -2002,12 +2008,20 @@ def test_member_onboarding_and_directory():
     assert "guest@example.org" not in create[2]["operator_emails"]
     roster = run("roster", "manual@umbc.edu")
     assert "at least one Intermediate or Expert" in roster
-    assert "roster** (3)" in roster and "manual — General member" in roster
-    assert "mod — Operator · Trainee | Admin" in roster and "guest — External member" in roster
+    assert "roster** (3)" in roster and "Avery (manual) — General member" in roster
+    assert "Roy (mod) — Operator · Trainee | Admin" in roster and "guest — External member" in roster
     assert "@" not in roster and "bot —" not in roster
     assert run("external", "manual@umbc.edu") == "**External members** (1)\nguest"
     assert "manual" not in run("operators") and "guest" not in run("operators")
-    bot.client.staff_member_emails = lambda: {f"student{i:03}@umbc.edu" for i in range(400)}
+    assert "Roy (mod)" in run("operators")
+    webex.api.people.list.assert_called_with(id="3")
+    with open(bot.operators_path, "a") as f:
+        f.write("recent,expert\n")
+    assert "**Expert** (1)\nSam (recent)" in run("operators")
+    webex.api.people.list.assert_called_with(email="recent@umbc.edu")
+    webex.api.team_memberships.list.side_effect = RuntimeError("Webex offline")
+    assert "**Expert** (1)\nrecent" in run("operators")
+    bot.client.roster_first_names = lambda: {f"student{i:03}@umbc.edu": "" for i in range(400)}
 
     def read_attachment(room_id, text, files, parent_id):
         with open(files[0]) as listing:
