@@ -53,8 +53,7 @@ SESSION_LOCK = Lock()
 AI_TRANSCRIPT_LOCK = Lock()
 DIRECTOR_EMAIL = "proutyr1@umbc.edu"
 EXPERIENCED_LEVELS = ("intermediate", "expert")
-SHIFT_PAIR_RULE = ("You can claim either slot, 1 or 2. Once both slots in a shift pair (ES1/ES2, MS1/MS2, or GS1/GS2) "
-                   "are filled, at least one Intermediate or Expert operator must be on the pair.")
+SHIFT_PAIR_RULE = ("Operators can claim any available slot. There must be at least one intermediate/expert operator on each pair of slots (i.e., ES1/ES2, MS1/MS2, or GS1/GS2) ")
 SHIFT_NAMES = ['ES1', 'ES2', 'MS1', 'MS2', 'GS1', 'GS2']
 SHIFT_LOG_HEADER = ['date', 'shift', 'operator', 'weather_call', 'outcome', 'missed']
 SHIFT_CHANGE_HEADER = ['time', 'when', 'shift', 'action', 'old_operator', 'new_operator', 'by']
